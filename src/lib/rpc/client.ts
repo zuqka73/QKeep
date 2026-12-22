@@ -8,6 +8,7 @@ import {
   decodeGetVaultOutput,
   encodeGetProtocolStatsInput,
   encodePrincipalQueryInput,
+  SIZEOF_GET_HEIR_COMMITMENT_OUTPUT,
   type DecodedHeirCommitment,
   type DecodedProtocolStats,
   type DecodedVaultContactBlobs,
@@ -460,14 +461,14 @@ export class QKeepRpcClient {
     return decodeGetProtocolStatsOutput(raw)
   }
 
-  async getHeirCommitment(principalIdentity: string): Promise<DecodedHeirCommitment> {
-    const pk32 = addressToPublicKey32(principalIdentity)
+  async getHeirCommitment(principal: string | Uint8Array): Promise<DecodedHeirCommitment> {
+    const pk32 = typeof principal === 'string' ? addressToPublicKey32(principal) : principal
     const raw = await this.querySmartContract(
       QKeepFunctionId.getHeirCommitment,
       encodePrincipalQueryInput(pk32),
     )
     if (raw.byteLength === 0) {
-      return decodeGetHeirCommitmentOutput(new Uint8Array(112))
+      return decodeGetHeirCommitmentOutput(new Uint8Array(SIZEOF_GET_HEIR_COMMITMENT_OUTPUT))
     }
     return decodeGetHeirCommitmentOutput(raw)
   }
