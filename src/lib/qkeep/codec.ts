@@ -21,12 +21,12 @@ import {
   type VaultStateCode,
 } from './constants'
 
-// Exact C++ sizeof constants verified via g++ against ~/qkeep/QKeep.h
-export const SIZEOF_CREATE_VAULT_INPUT = 464
+// Exact C++ sizeof constants verified via WireLayoutPins_V02SaltFields (v0.2)
+export const SIZEOF_CREATE_VAULT_INPUT = 496
 export const SIZEOF_DEPOSIT_INPUT = 0 // empty struct (contract_exec.h zero-fills 1B)
 export const SIZEOF_HEARTBEAT_INPUT = 0 // empty struct (contract_exec.h zero-fills 1B)
 export const SIZEOF_EXTEND_GRACE_INPUT = 2
-export const SIZEOF_UPDATE_BENEFICIARY_INPUT = 456
+export const SIZEOF_UPDATE_BENEFICIARY_INPUT = 488
 export const SIZEOF_TRIGGER_NUDGE_INPUT = 32
 export const SIZEOF_INITIATE_CLAIM_INPUT = 96
 export const SIZEOF_FINALIZE_CLAIM_INPUT = 32
@@ -39,10 +39,12 @@ export const SIZEOF_GET_VAULT_CONTACT_BLOBS_OUTPUT = 422
 export const SIZEOF_GET_PROTOCOL_STATS_INPUT = 0
 export const SIZEOF_GET_PROTOCOL_STATS_OUTPUT = 56
 export const SIZEOF_GET_HEIR_COMMITMENT_INPUT = 32
-export const SIZEOF_GET_HEIR_COMMITMENT_OUTPUT = 112
+export const SIZEOF_GET_HEIR_COMMITMENT_OUTPUT_V01 = 112
+export const SIZEOF_GET_HEIR_COMMITMENT_OUTPUT = 184
 
 export interface CreateVaultInputParams {
   beneficiaryCommitHash32: Uint8Array
+  salt32: Uint8Array
   graceEpochs: number
   nudgeEpochs: number
   challengeEpochs: number
@@ -56,6 +58,7 @@ export interface CreateVaultInputParams {
 
 export interface UpdateBeneficiaryInputParams {
   newBeneficiaryCommitHash32: Uint8Array
+  newSalt32: Uint8Array
   updateContactBlobs?: boolean
   notifyFlags?: number
   primaryCipherLen?: number
@@ -129,6 +132,13 @@ export interface DecodedHeirCommitment {
   pendingBeneficiaryActivationEpoch: number
   revealedBeneficiary32: Uint8Array
   revealedBeneficiaryIdentity: string | null
+  salt32: Uint8Array
+  pendingSalt32: Uint8Array
+  saltHex: string
+  pendingSaltHex: string
+  graceEpochs: number
+  nudgeEpochs: number
+  challengeEpochs: number
 }
 
 function assertBytes32(buf: Uint8Array, name: string): void {
@@ -137,6 +147,12 @@ function assertBytes32(buf: Uint8Array, name: string): void {
   }
   if (isNullPublicKey32(buf)) {
     throw new Error(`${name} cannot be NULL_ID (all zeros)`)
+  }
+}
+
+function assertSalt32(buf: Uint8Array, name: string): void {
+  if (buf.byteLength !== 32) {
+    throw new RangeError(`${name} must be 32 bytes (got ${buf.byteLength})`)
   }
 }
 
@@ -155,22 +171,24 @@ function copyContactBlob(blob: Uint8Array | undefined, cipherLen: number, name: 
 }
 
 /**
- * Procedure 1 — `QKEEP::createVault_input` (464 bytes exact, 8-byte aligned):
- *   0..31   beneficiaryCommitHash (32B)
- *   32..33  graceEpochs (u16 LE)
- *   34..35  nudgeEpochs (u16 LE)
- *   36..37  challengeEpochs (u16 LE)
- *   38      notifyFlags (u8)
- *   39      primaryCipherLen (u8)
- *   40      backupCipherLen (u8)
- *   41      [1B C++ alignment pad = 0]
- *   42..43  relayerKeyEpoch (u16 LE)
- *   44..251 primaryEncryptedContact (208B)
- *   252..459 backupEncryptedContact (208B)
- *   460..463 [4B C++ tail alignment pad = 0]
+ * Procedure 1 — `QKEEP::createVault_input` (496 bytes exact, 8-byte aligned, v0.2):
+ *   0..31    beneficiaryCommitHash (32B)
+ *   32..63   salt32 (32B)
+ *   64..65   graceEpochs (u16 LE)
+ *   66..67   nudgeEpochs (u16 LE)
+ *   68..69   challengeEpochs (u16 LE)
+ *   70       notifyFlags (u8)
+ *   71       primaryCipherLen (u8)
+ *   72       backupCipherLen (u8)
+ *   73       [1B C++ alignment pad = 0]
+ *   74..75   relayerKeyEpoch (u16 LE)
+ *   76..283  primaryEncryptedContact (208B)
+ *   284..491 backupEncryptedContact (208B)
+ *   492..495 [4B C++ tail alignment pad = 0]
  */
 export function encodeCreateVaultInput(params: CreateVaultInputParams): Uint8Array {
   assertBytes32(params.beneficiaryCommitHash32, 'beneficiaryCommitHash32')
+  assertSalt32(params.salt32, 'salt32')
   if (params.graceEpochs < MIN_GRACE_EPOCHS || params.graceEpochs > MAX_GRACE_EPOCHS) {
     throw new RangeError(`graceEpochs must be ${MIN_GRACE_EPOCHS}..${MAX_GRACE_EPOCHS}`)
   }
@@ -201,17 +219,18 @@ export function encodeCreateVaultInput(params: CreateVaultInputParams): Uint8Arr
 
   const buf = new Uint8Array(SIZEOF_CREATE_VAULT_INPUT)
   buf.set(params.beneficiaryCommitHash32, 0)
-  writeU16LE(buf, 32, params.graceEpochs)
-  writeU16LE(buf, 34, params.nudgeEpochs)
-  writeU16LE(buf, 36, params.challengeEpochs)
-  buf[38] = notifyFlags & 0xff
-  buf[39] = primaryCipherLen & 0xff
-  buf[40] = backupCipherLen & 0xff
-  // buf[41] = 0 (1-byte padding before uint16 relayerKeyEpoch)
-  writeU16LE(buf, 42, relayerKeyEpoch)
-  buf.set(primaryBlob, 44)
-  buf.set(backupBlob, 252)
-  // buf[460..463] = 0 (4-byte tail alignment padding)
+  buf.set(params.salt32, 32)
+  writeU16LE(buf, 64, params.graceEpochs)
+  writeU16LE(buf, 66, params.nudgeEpochs)
+  writeU16LE(buf, 68, params.challengeEpochs)
+  buf[70] = notifyFlags & 0xff
+  buf[71] = primaryCipherLen & 0xff
+  buf[72] = backupCipherLen & 0xff
+  // buf[73] = 0 (1-byte padding before uint16 relayerKeyEpoch)
+  writeU16LE(buf, 74, relayerKeyEpoch)
+  buf.set(primaryBlob, 76)
+  buf.set(backupBlob, 284)
+  // buf[492..495] = 0 (4-byte tail alignment padding)
   return buf
 }
 
@@ -242,19 +261,21 @@ export function encodeExtendGraceInput(extraEpochs: number): Uint8Array {
 }
 
 /**
- * Procedure 5 — `QKEEP::updateBeneficiary_input` (456 bytes exact, 8-byte aligned):
- *   0..31   newBeneficiaryCommitHash (32B)
- *   32      updateContactBlobs (bit / 1B: 0 or 1)
- *   33      notifyFlags (u8)
- *   34      primaryCipherLen (u8)
- *   35      backupCipherLen (u8)
- *   36..37  relayerKeyEpoch (u16 LE)
- *   38..245 primaryEncryptedContact (208B)
- *   246..453 backupEncryptedContact (208B)
- *   454..455 [2B C++ tail alignment pad = 0]
+ * Procedure 5 — `QKEEP::updateBeneficiary_input` (488 bytes exact, 8-byte aligned, v0.2):
+ *   0..31    newBeneficiaryCommitHash (32B)
+ *   32..63   newSalt32 (32B)
+ *   64       updateContactBlobs (bit / 1B: 0 or 1)
+ *   65       notifyFlags (u8)
+ *   66       primaryCipherLen (u8)
+ *   67       backupCipherLen (u8)
+ *   68..69   relayerKeyEpoch (u16 LE)
+ *   70..277  primaryEncryptedContact (208B)
+ *   278..485 backupEncryptedContact (208B)
+ *   486..487 [2B C++ tail alignment pad = 0]
  */
 export function encodeUpdateBeneficiaryInput(params: UpdateBeneficiaryInputParams): Uint8Array {
   assertBytes32(params.newBeneficiaryCommitHash32, 'newBeneficiaryCommitHash32')
+  assertSalt32(params.newSalt32, 'newSalt32')
   const updateBlobs = Boolean(params.updateContactBlobs)
   const notifyFlags = params.notifyFlags ?? 0
   const primaryCipherLen = params.primaryCipherLen ?? 0
@@ -274,14 +295,15 @@ export function encodeUpdateBeneficiaryInput(params: UpdateBeneficiaryInputParam
 
   const buf = new Uint8Array(SIZEOF_UPDATE_BENEFICIARY_INPUT)
   buf.set(params.newBeneficiaryCommitHash32, 0)
-  buf[32] = updateBlobs ? 1 : 0
-  buf[33] = notifyFlags & 0xff
-  buf[34] = primaryCipherLen & 0xff
-  buf[35] = backupCipherLen & 0xff
-  writeU16LE(buf, 36, relayerKeyEpoch)
-  buf.set(primaryBlob, 38)
-  buf.set(backupBlob, 246)
-  // buf[454..455] = 0 (2-byte tail alignment padding)
+  buf.set(params.newSalt32, 32)
+  buf[64] = updateBlobs ? 1 : 0
+  buf[65] = notifyFlags & 0xff
+  buf[66] = primaryCipherLen & 0xff
+  buf[67] = backupCipherLen & 0xff
+  writeU16LE(buf, 68, relayerKeyEpoch)
+  buf.set(primaryBlob, 70)
+  buf.set(backupBlob, 278)
+  // buf[486..487] = 0 (2-byte tail alignment padding)
   return buf
 }
 
@@ -479,17 +501,35 @@ export function decodeGetProtocolStatsOutput(bytes: Uint8Array): DecodedProtocol
 }
 
 /**
- * Decodes `QKEEP::getHeirCommitment_output` (112 bytes exact).
+ * Decodes `QKEEP::getHeirCommitment_output` (184 bytes in v0.2; tolerates 112-byte v0.1 responses
+ * by defaulting the appended v0.2 salt/epoch fields to zero when lagging nodes omit them):
+ *   0        found (u8)
+ *   1        state (u8)
+ *   8..39    activeBeneficiaryCommitHash (32B)
+ *   40..71   pendingBeneficiaryCommitHash (32B)
+ *   72..73   pendingBeneficiaryActivationEpoch (u16 LE)
+ *   80..111  revealedBeneficiary (32B)
+ *   112..143 salt32 (32B, v0.2)
+ *   144..175 pendingSalt32 (32B, v0.2)
+ *   176..177 graceEpochs (u16 LE, v0.2)
+ *   178..179 nudgeEpochs (u16 LE, v0.2)
+ *   180..181 challengeEpochs (u16 LE, v0.2)
+ *   182..183 [2B pad]
  */
 export function decodeGetHeirCommitmentOutput(bytes: Uint8Array): DecodedHeirCommitment {
-  if (bytes.byteLength < SIZEOF_GET_HEIR_COMMITMENT_OUTPUT) {
+  if (bytes.byteLength < SIZEOF_GET_HEIR_COMMITMENT_OUTPUT_V01) {
     throw new RangeError(
-      `getHeirCommitment_output too short: expected ${SIZEOF_GET_HEIR_COMMITMENT_OUTPUT}B, got ${bytes.byteLength}B`,
+      `getHeirCommitment_output too short: expected >=${SIZEOF_GET_HEIR_COMMITMENT_OUTPUT_V01}B (v0.2=${SIZEOF_GET_HEIR_COMMITMENT_OUTPUT}B), got ${bytes.byteLength}B`,
     )
   }
   const activeBeneficiaryCommitHash32 = bytes.slice(8, 40)
   const pendingBeneficiaryCommitHash32 = bytes.slice(40, 72)
   const revealedBeneficiary32 = bytes.slice(80, 112)
+  const salt32 = bytes.byteLength >= 144 ? bytes.slice(112, 144) : new Uint8Array(32)
+  const pendingSalt32 = bytes.byteLength >= 176 ? bytes.slice(144, 176) : new Uint8Array(32)
+  const graceEpochs = bytes.byteLength >= 178 ? readU16LE(bytes, 176) : 0
+  const nudgeEpochs = bytes.byteLength >= 180 ? readU16LE(bytes, 178) : 0
+  const challengeEpochs = bytes.byteLength >= 182 ? readU16LE(bytes, 180) : 0
   return {
     found: bytes[0] === 1,
     state: (bytes[1] ?? 0) as VaultStateCode,
@@ -502,5 +542,12 @@ export function decodeGetHeirCommitmentOutput(bytes: Uint8Array): DecodedHeirCom
     revealedBeneficiaryIdentity: isNullPublicKey32(revealedBeneficiary32)
       ? null
       : publicKey32ToIdentity(revealedBeneficiary32),
+    salt32,
+    pendingSalt32,
+    saltHex: bytesToHex(salt32, true),
+    pendingSaltHex: bytesToHex(pendingSalt32, true),
+    graceEpochs,
+    nudgeEpochs,
+    challengeEpochs,
   }
 }
