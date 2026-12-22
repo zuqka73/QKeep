@@ -9,7 +9,7 @@ import {
   type SignedQubicTxResult,
 } from '../crypto/qubic-keys'
 import { type KeyValueStorage } from '../keystore/storage'
-import { withUnlockedSeed } from '../keystore/vault-keystore'
+import { withUnlockedSeedOrSession } from '../keystore/vault-keystore'
 import { type BroadcastReceipt, QKeepRpcClient, type QKeepNetworkSettings } from '../rpc/client'
 import {
   encodeCancelAndWithdrawInput,
@@ -48,7 +48,7 @@ async function resolveTargetTick(
 }
 
 async function signAndBroadcastProcedure(params: {
-  passphrase: string
+  passphrase?: string
   rpc: QKeepRpcClient
   settings: QKeepNetworkSettings
   procedureName: string
@@ -64,7 +64,7 @@ async function signAndBroadcastProcedure(params: {
     params.destinationContractIndex ?? params.settings.contractIndex,
   )
 
-  const signed = await withUnlockedSeed(
+  const signed = await withUnlockedSeedOrSession(
     params.passphrase,
     (seedInput) =>
       buildAndSignQubicTransaction({
@@ -87,7 +87,7 @@ async function signAndBroadcastProcedure(params: {
 }
 
 export async function submitHeartbeatTx(params: {
-  passphrase: string
+  passphrase?: string
   rpc: QKeepRpcClient
   settings: QKeepNetworkSettings
   explicitTick?: number
@@ -103,11 +103,12 @@ export async function submitHeartbeatTx(params: {
 }
 
 export async function submitCreateVaultTx(params: {
-  passphrase: string
+  passphrase?: string
   rpc: QKeepRpcClient
   settings: QKeepNetworkSettings
   depositAmountQu: bigint
   beneficiaryCommitHash32: Uint8Array
+  salt32: Uint8Array
   graceEpochs: number
   nudgeEpochs: number
   challengeEpochs: number
@@ -130,6 +131,7 @@ export async function submitCreateVaultTx(params: {
 
   const inputBytes = encodeCreateVaultInput({
     beneficiaryCommitHash32: params.beneficiaryCommitHash32,
+    salt32: params.salt32,
     graceEpochs: params.graceEpochs,
     nudgeEpochs: params.nudgeEpochs,
     challengeEpochs: params.challengeEpochs,
@@ -158,7 +160,7 @@ export async function submitCreateVaultTx(params: {
 }
 
 export async function submitDepositTx(params: {
-  passphrase: string
+  passphrase?: string
   rpc: QKeepRpcClient
   settings: QKeepNetworkSettings
   depositAmountQu: bigint
@@ -178,7 +180,7 @@ export async function submitDepositTx(params: {
 }
 
 export async function submitExtendGraceTx(params: {
-  passphrase: string
+  passphrase?: string
   rpc: QKeepRpcClient
   settings: QKeepNetworkSettings
   extraEpochs: number
@@ -195,10 +197,11 @@ export async function submitExtendGraceTx(params: {
 }
 
 export async function submitUpdateBeneficiaryTx(params: {
-  passphrase: string
+  passphrase?: string
   rpc: QKeepRpcClient
   settings: QKeepNetworkSettings
   newBeneficiaryCommitHash32: Uint8Array
+  newSalt32: Uint8Array
   updateContactBlobs?: boolean
   contacts?: ContactNotificationInput
   explicitTick?: number
@@ -214,6 +217,7 @@ export async function submitUpdateBeneficiaryTx(params: {
 
   const inputBytes = encodeUpdateBeneficiaryInput({
     newBeneficiaryCommitHash32: params.newBeneficiaryCommitHash32,
+    newSalt32: params.newSalt32,
     updateContactBlobs: updateBlobs,
     notifyFlags: primarySlot.notifyFlags | backupSlot.notifyFlags,
     primaryCipherLen: primarySlot.cipherLen,
@@ -240,7 +244,7 @@ export async function submitUpdateBeneficiaryTx(params: {
 }
 
 export async function submitTriggerNudgeTx(params: {
-  passphrase: string
+  passphrase?: string
   rpc: QKeepRpcClient
   settings: QKeepNetworkSettings
   principalIdentity: string
@@ -258,7 +262,7 @@ export async function submitTriggerNudgeTx(params: {
 }
 
 export async function submitInitiateClaimTx(params: {
-  passphrase: string
+  passphrase?: string
   rpc: QKeepRpcClient
   settings: QKeepNetworkSettings
   principalPublicKey32: Uint8Array
@@ -281,7 +285,7 @@ export async function submitInitiateClaimTx(params: {
 }
 
 export async function submitFinalizeClaimTx(params: {
-  passphrase: string
+  passphrase?: string
   rpc: QKeepRpcClient
   settings: QKeepNetworkSettings
   principalPublicKey32: Uint8Array
@@ -298,7 +302,7 @@ export async function submitFinalizeClaimTx(params: {
 }
 
 export async function submitCancelAndWithdrawTx(params: {
-  passphrase: string
+  passphrase?: string
   rpc: QKeepRpcClient
   settings: QKeepNetworkSettings
   explicitTick?: number
@@ -318,7 +322,7 @@ export async function submitCancelAndWithdrawTx(params: {
  * (`contractIndex = 4`, `inputType = 8`), matching `scripts/e2e-onchain.mjs`.
  */
 export async function submitBurnForQKeepReserveTx(params: {
-  passphrase: string
+  passphrase?: string
   rpc: QKeepRpcClient
   settings: QKeepNetworkSettings
   burnAmountQu: bigint

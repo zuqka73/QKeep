@@ -5,12 +5,21 @@ export interface KeyValueStorage {
 }
 
 const memoryStore = new Map<string, unknown>()
+const memorySessionStore = new Map<string, unknown>()
 
 function hasChromeStorageLocal(): boolean {
   return (
     typeof globalThis !== 'undefined' &&
     'chrome' in globalThis &&
     Boolean((globalThis as { chrome?: typeof chrome }).chrome?.storage?.local)
+  )
+}
+
+function hasChromeStorageSession(): boolean {
+  return (
+    typeof globalThis !== 'undefined' &&
+    'chrome' in globalThis &&
+    Boolean((globalThis as { chrome?: typeof chrome }).chrome?.storage?.session)
   )
 }
 
@@ -45,6 +54,39 @@ export const extensionStorage: KeyValueStorage = {
   },
 }
 
+/**
+ * Session-scoped memory-only storage backed by `chrome.storage.session` in MV3
+ * (never persisted to disk; automatically cleared when the browser exits),
+ * with an in-memory Map fallback for Vitest/Node.
+ */
+export const sessionStorageAdapter: KeyValueStorage = {
+  async get<T>(key: string): Promise<T | null> {
+    if (hasChromeStorageSession()) {
+      const result = await chrome.storage.session.get(key)
+      return (result[key] as T | undefined) ?? null
+    }
+    if (!memorySessionStore.has(key)) return null
+    return structuredClone(memorySessionStore.get(key) as T)
+  },
+
+  async set<T>(key: string, value: T): Promise<void> {
+    if (hasChromeStorageSession()) {
+      await chrome.storage.session.set({ [key]: value })
+      return
+    }
+    memorySessionStore.set(key, structuredClone(value))
+  },
+
+  async remove(key: string): Promise<void> {
+    if (hasChromeStorageSession()) {
+      await chrome.storage.session.remove(key)
+      return
+    }
+    memorySessionStore.delete(key)
+  },
+}
+
 export function clearMemoryStorageForTests(): void {
   memoryStore.clear()
+  memorySessionStore.clear()
 }

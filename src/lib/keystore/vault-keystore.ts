@@ -11,10 +11,17 @@ import {
   utf8ToBytes,
   zeroize,
 } from '../encoding'
-import { extensionStorage, type KeyValueStorage } from './storage'
+import { extensionStorage, sessionStorageAdapter, type KeyValueStorage } from './storage'
 
 export const KEYSTORE_STORAGE_KEY = 'qkeep.keystore.v1'
 export const KEYSTORE_AAD_TEXT = 'QKEEP-KEYSTORE-V1'
+export const SESSION_UNLOCK_STORAGE_KEY = 'qkeep.session.unlockedSeed.v1'
+
+interface CachedSessionSeedRecord {
+  identity: string
+  seed: string
+  unlockedAt: string
+}
 
 export type KeystoreKdfType = 'argon2id' | 'pbkdf2-sha256'
 
@@ -233,8 +240,112 @@ export async function loadKeystoreMetadata(
 
 export async function clearEncryptedKeystore(
   storage: KeyValueStorage = extensionStorage,
+  sessionStore: KeyValueStorage = sessionStorageAdapter,
 ): Promise<void> {
   await storage.remove(KEYSTORE_STORAGE_KEY)
+  await clearCachedSessionSeed(sessionStore)
+}
+
+/**
+ * Session unlock cache (chrome.storage.session):
+ *
+ * Security / UX tradeoff:
+ *  - `chrome.storage.session` lives strictly in browser RAM and is never written to disk;
+ *    it is automatically wiped when the browser closes or when the user clicks Lock / removes
+ *    their keystore.
+ *  - Caching the decrypted seed after a successful Argon2id unlock avoids re-prompting and
+ *    re-running ~400ms Argon2id derivation every time the MV3 popup reopens during an active
+ *    session (e.g. funding -> creating vault -> heartbeats).
+ *  - Tradeoff: while unlocked, any page/worker within this extension's own origin can read
+ *    the cached seed from `chrome.storage.session` until explicit lock or browser exit.
+ */
+export async function cacheSessionSeed(
+  seedInput: string,
+  identity: string,
+  sessionStore: KeyValueStorage = sessionStorageAdapter,
+): Promise<void> {
+  const validated = parseAndValidateSeedInput(seedInput)
+  const record: CachedSessionSeedRecord = {
+    identity,
+    seed: validated.normalized,
+    unlockedAt: new Date().toISOString(),
+  }
+  await sessionStore.set(SESSION_UNLOCK_STORAGE_KEY, record)
+}
+
+export async function getCachedSessionSeed(
+  expectedIdentity?: string,
+  sessionStore: KeyValueStorage = sessionStorageAdapter,
+): Promise<string | null> {
+  const record = await sessionStore.get<CachedSessionSeedRecord>(SESSION_UNLOCK_STORAGE_KEY)
+  if (!record?.seed) return null
+  if (expectedIdentity && record.identity !== expectedIdentity) {
+    return null
+  }
+  return record.seed
+}
+
+export async function hasCachedSessionUnlock(
+  expectedIdentity?: string,
+  sessionStore: KeyValueStorage = sessionStorageAdapter,
+): Promise<boolean> {
+  const seed = await getCachedSessionSeed(expectedIdentity, sessionStore)
+  return seed !== null
+}
+
+export async function clearCachedSessionSeed(
+  sessionStore: KeyValueStorage = sessionStorageAdapter,
+): Promise<void> {
+  await sessionStore.remove(SESSION_UNLOCK_STORAGE_KEY)
+}
+
+export async function unlockAndCacheSessionSeed(
+  passphrase: string,
+  storage: KeyValueStorage = extensionStorage,
+  sessionStore: KeyValueStorage = sessionStorageAdapter,
+): Promise<KeystorePublicMetadata> {
+  return withUnlockedSeed(
+    passphrase,
+    async (seedInput, metadata) => {
+      await cacheSessionSeed(seedInput, metadata.identity, sessionStore)
+      return metadata
+    },
+    storage,
+  )
+}
+
+/**
+ * Checks the memory-only `chrome.storage.session` cache first; if absent, falls back to the
+ * Argon2id/PBKDF2 passphrase decryption flow (`withUnlockedSeed`) and re-caches on success.
+ */
+export async function withUnlockedSeedOrSession<T>(
+  passphrase: string | undefined,
+  fn: (seedInput: string, metadata: KeystorePublicMetadata) => Promise<T> | T,
+  storage: KeyValueStorage = extensionStorage,
+  sessionStore: KeyValueStorage = sessionStorageAdapter,
+): Promise<T> {
+  const metadata = await loadKeystoreMetadata(storage)
+  if (!metadata) {
+    throw new Error('No QKeep identity vault is configured')
+  }
+
+  const cachedSeed = await getCachedSessionSeed(metadata.identity, sessionStore)
+  if (cachedSeed) {
+    return fn(cachedSeed, metadata)
+  }
+
+  if (!passphrase) {
+    throw new Error('Passphrase is required to unlock vault signing key')
+  }
+
+  return withUnlockedSeed(
+    passphrase,
+    async (seedInput, unlockedMeta) => {
+      await cacheSessionSeed(seedInput, unlockedMeta.identity, sessionStore)
+      return fn(seedInput, unlockedMeta)
+    },
+    storage,
+  )
 }
 
 /**
