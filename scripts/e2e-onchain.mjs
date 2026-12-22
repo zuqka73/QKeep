@@ -258,7 +258,9 @@ async function vaultState(pub) {
   const v = await query(QKEEP_INDEX, 1, pub);
   if (!v.responseData) return null;
   const vv = Buffer.from(v.responseData, 'base64');
-  return vv.length >= 1 ? vv[0] : null;
+  // getVault_output: found@0, state@1 - return the STATE byte (0 = not found/EMPTY)
+  if (vv.length < 2 || vv[0] !== 1) return 0;
+  return vv[1];
 }
 
 async function waitState(want, pub, tries = 120, delayMs = 5000) {
