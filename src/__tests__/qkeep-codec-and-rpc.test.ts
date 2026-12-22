@@ -390,3 +390,25 @@ describe('QKeep.h Binary Struct Layouts, Contact Seal, Deadline Badges & RPC Cli
     expect(fallbackStats.currentEpoch).toBe(235)
   })
 })
+
+it('QKeepRpcClient calls fetch with the global receiver (Chrome Illegal-invocation guard)', async () => {
+  // Real-Chrome bug (found via LevelDB forensics of Sazan's popup): calling the stored
+  // fetch reference as a client method threw "Failed to execute 'fetch': Illegal invocation"
+  // because native fetch requires the global receiver. Mocks ignore `this`, so only a
+  // strict-receiver mock reproduces it.
+  const strictFetch = function (this: unknown): Promise<Response> {
+    if (this !== globalThis) {
+      throw new TypeError("Failed to execute 'fetch': Illegal invocation")
+    }
+    return Promise.resolve(
+      new Response(JSON.stringify({ responseData: bytesToBase64(new Uint8Array(56)) }), {
+        status: 200,
+      }),
+    )
+  }
+  const client = new QKeepRpcClient(
+    { ...LOCAL_TESTNET_PRESET, primaryRpcUrl: 'http://127.0.0.1:41841', fallbackRpcUrls: [] },
+    strictFetch as unknown as typeof fetch,
+  )
+  await expect(client.getProtocolStats()).resolves.toBeDefined()
+})

@@ -146,7 +146,10 @@ export class QKeepRpcClient {
 
   constructor(settings: QKeepNetworkSettings, fetchImpl: typeof fetch = fetch) {
     this.settings = settings
-    this.fetchImpl = fetchImpl
+    // Chrome invokes native fetch with a strict receiver: calling it as a method of
+    // this object throws "Illegal invocation" (Window/WorkerGlobalScope context).
+    // Tests passed anyway because mocks ignore `this` - bind to the global receiver.
+    this.fetchImpl = fetchImpl.bind(globalThis)
   }
 
   get contractIndex(): number {
