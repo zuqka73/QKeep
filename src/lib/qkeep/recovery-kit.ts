@@ -1,12 +1,19 @@
 import { computeHeirCommitHash, QKEEP_HEIR_DOMAIN_TAG } from '../crypto/k12'
-import { addressToPublicKey32 } from '../crypto/qubic-keys'
+import { addressToPublicKey32, isValidQubicAddress } from '../crypto/qubic-keys'
 import { bytesToHex, hexToBytes } from '../encoding'
+import { type DecodedHeirCommitment } from './codec'
+
+const HEIR_SEED_55_REGEX = /^[a-z]{55}$/
 
 /**
  * Offline Heir Recovery Kit JSON artifact (QKEEP_SPEC.md §12.3).
  * Generated client-side before `createVault` / `updateBeneficiary` and handed to the heir
  * so they can execute commit-reveal `initiateClaim` without exposing their identity on-chain
  * while the principal is alive.
+ *
+ * v0.2 additive fields:
+ *  - `heirSeed`: optional 55-char lowercase Qubic seed (PLAINTEXT v1 — the kit file IS the heir account).
+ *  - `source`: optional provenance marker (e.g. `'chain-redownload'` when rebuilt from chain salt).
  */
 export interface HeirRecoveryKitV1 {
   schema: 'qkeep-heir-recovery-kit-v1'
@@ -21,6 +28,8 @@ export interface HeirRecoveryKitV1 {
   nudgeEpochs: number
   challengeEpochs: number
   createdAt: string
+  heirSeed?: string
+  source?: 'chain-redownload'
 }
 
 export interface BuildRecoveryKitParams {
@@ -32,11 +41,32 @@ export interface BuildRecoveryKitParams {
   graceEpochs: number
   nudgeEpochs: number
   challengeEpochs: number
+  heirSeed?: string
+}
+
+export interface RebuildKitFromChainParams {
+  commitment: DecodedHeirCommitment
+  contractIndex: number
+  networkLabel: string
+  principalIdentity: string
+  beneficiaryIdentity?: string
+  heirSeed?: string
+}
+
+function normalizeOptionalHeirSeed(heirSeed?: string): string | undefined {
+  if (heirSeed === undefined) return undefined
+  const trimmed = heirSeed.trim()
+  if (!trimmed) return undefined
+  if (!HEIR_SEED_55_REGEX.test(trimmed)) {
+    throw new Error('heirSeed must be a 55-character lowercase a-z Qubic seed')
+  }
+  return trimmed
 }
 
 export function buildHeirRecoveryKit(params: BuildRecoveryKitParams): {
   kit: HeirRecoveryKitV1
   commitHash32: Uint8Array
+  salt32: Uint8Array
   confirmationCode: string
 } {
   const principalPk = addressToPublicKey32(params.principalIdentity)
@@ -44,6 +74,7 @@ export function buildHeirRecoveryKit(params: BuildRecoveryKitParams): {
   const commitHash32 = computeHeirCommitHash(principalPk, beneficiaryPk, params.salt32)
   const commitHashHex = bytesToHex(commitHash32, true)
   const saltHex = bytesToHex(params.salt32, true)
+  const normalizedHeirSeed = normalizeOptionalHeirSeed(params.heirSeed)
 
   const kit: HeirRecoveryKitV1 = {
     schema: 'qkeep-heir-recovery-kit-v1',
@@ -58,11 +89,69 @@ export function buildHeirRecoveryKit(params: BuildRecoveryKitParams): {
     nudgeEpochs: params.nudgeEpochs,
     challengeEpochs: params.challengeEpochs,
     createdAt: new Date().toISOString(),
+    ...(normalizedHeirSeed ? { heirSeed: normalizedHeirSeed } : {}),
   }
 
   // Last 6 hex chars of commitment hash serve as the human-verifiable download confirmation code
   const confirmationCode = commitHashHex.slice(-6)
-  return { kit, commitHash32, confirmationCode }
+  return { kit, commitHash32, salt32: new Uint8Array(params.salt32), confirmationCode }
+}
+
+/**
+ * Reconstructs a `HeirRecoveryKitV1` JSON object from on-chain `getHeirCommitment` state (v0.2),
+ * using the chain-stored `salt32`, timer epochs, and active commitment hash.
+ */
+export function rebuildKitFromChainCommitment(params: RebuildKitFromChainParams): {
+  kit: HeirRecoveryKitV1
+  confirmationCode: string
+  commitMatches: boolean | null
+} {
+  const { commitment } = params
+  if (!commitment.found) {
+    throw new Error('No on-chain vault commitment found for this principal')
+  }
+
+  const principalIdentity = params.principalIdentity.trim()
+  const principalPk = addressToPublicKey32(principalIdentity)
+  const beneficiaryIdentity =
+    params.beneficiaryIdentity?.trim() || commitment.revealedBeneficiaryIdentity || ''
+  const normalizedHeirSeed = normalizeOptionalHeirSeed(params.heirSeed)
+
+  const commitHashHex = commitment.activeBeneficiaryCommitHex.toUpperCase()
+  const saltHex = commitment.saltHex.toUpperCase()
+
+  let commitMatches: boolean | null = null
+  if (beneficiaryIdentity && isValidQubicAddress(beneficiaryIdentity)) {
+    const beneficiaryPk = addressToPublicKey32(beneficiaryIdentity)
+    const computedHex = bytesToHex(
+      computeHeirCommitHash(principalPk, beneficiaryPk, commitment.salt32),
+      true,
+    )
+    commitMatches = computedHex === commitHashHex
+  }
+
+  const kit: HeirRecoveryKitV1 = {
+    schema: 'qkeep-heir-recovery-kit-v1',
+    domainTag: QKEEP_HEIR_DOMAIN_TAG,
+    contractIndex: params.contractIndex,
+    networkLabel: params.networkLabel,
+    principalIdentity,
+    beneficiaryIdentity,
+    saltHex,
+    commitHashHex,
+    graceEpochs: commitment.graceEpochs,
+    nudgeEpochs: commitment.nudgeEpochs,
+    challengeEpochs: commitment.challengeEpochs,
+    createdAt: new Date().toISOString(),
+    source: 'chain-redownload',
+    ...(normalizedHeirSeed ? { heirSeed: normalizedHeirSeed } : {}),
+  }
+
+  return {
+    kit,
+    confirmationCode: commitHashHex.slice(-6),
+    commitMatches,
+  }
 }
 
 export function parseAndVerifyHeirRecoveryKit(jsonText: string): {
@@ -117,6 +206,12 @@ export function parseAndVerifyHeirRecoveryKit(jsonText: string): {
     )
   }
 
+  const normalizedHeirSeed =
+    typeof candidate.heirSeed === 'string' && candidate.heirSeed.trim().length > 0
+      ? normalizeOptionalHeirSeed(candidate.heirSeed)
+      : undefined
+  const source = candidate.source === 'chain-redownload' ? 'chain-redownload' : undefined
+
   return {
     kit: {
       schema: 'qkeep-heir-recovery-kit-v1',
@@ -131,6 +226,8 @@ export function parseAndVerifyHeirRecoveryKit(jsonText: string): {
       nudgeEpochs: Number(candidate.nudgeEpochs ?? 2),
       challengeEpochs: Number(candidate.challengeEpochs ?? 2),
       createdAt: String(candidate.createdAt ?? ''),
+      ...(normalizedHeirSeed ? { heirSeed: normalizedHeirSeed } : {}),
+      ...(source ? { source } : {}),
     },
     principalPublicKey32,
     beneficiaryPublicKey32,
