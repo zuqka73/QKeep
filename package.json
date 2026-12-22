@@ -1,0 +1,35 @@
+{
+  "name": "qkeep-extension",
+  "private": true,
+  "version": "0.1.0",
+  "description": "QKeep v0.1 — Recovery & Inheritance Vault for Qubic (Chromium MV3 Extension)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:extension": "vite build --watch --mode development",
+    "build": "node scripts/gen-icons.mjs && tsc -b && vite build",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@noble/hashes": "^1.8.0",
+    "@qubic-labs/core": "^1.0.3",
+    "@qubic-labs/schnorrq": "^1.0.2",
+    "lucide-react": "^0.563.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "tweetnacl": "^1.0.3"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.18",
+    "@types/chrome": "^0.1.36",
+    "@types/node": "^24.10.1",
+    "@types/react": "^19.2.5",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^5.1.1",
+    "tailwindcss": "^4.1.18",
+    "typescript": "~5.9.3",
+    "vite": "^7.2.4",
+    "vitest": "^3.2.4"
+  }
+}
