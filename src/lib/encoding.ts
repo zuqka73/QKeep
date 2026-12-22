@@ -19,21 +19,18 @@ export function hexToBytes(hexInput: string): Uint8Array {
 }
 
 export function bytesToBase64(bytes: Uint8Array): string {
-  if (typeof Buffer !== 'undefined') {
-    return Buffer.from(bytes).toString('base64')
-  }
   let binary = ''
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]!)
+  const chunkSize = 0x8000
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, i + chunkSize)
+    binary += String.fromCharCode(...slice)
   }
   return btoa(binary)
 }
 
 export function base64ToBytes(b64: string): Uint8Array {
   const clean = b64.trim()
-  if (typeof Buffer !== 'undefined') {
-    return new Uint8Array(Buffer.from(clean, 'base64'))
-  }
+  if (clean.length === 0) return new Uint8Array(0)
   const binary = atob(clean)
   const out = new Uint8Array(binary.length)
   for (let i = 0; i < binary.length; i++) {

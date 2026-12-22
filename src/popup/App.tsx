@@ -1,0 +1,274 @@
+import { Check, Copy, KeyRound, RefreshCw, Settings, Shield } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import {
+  loadKeystoreMetadata,
+  type KeystorePublicMetadata,
+} from '../lib/keystore/vault-keystore'
+import { type DecodedProtocolStats, type DecodedVaultView } from '../lib/qkeep/codec'
+import {
+  LOCAL_TESTNET_PRESET,
+  loadNetworkSettings,
+  QKeepRpcClient,
+  type QKeepNetworkSettings,
+} from '../lib/rpc/client'
+import { HeirClaimTab } from './HeirClaimTab'
+import { OnboardingView } from './OnboardingView'
+import { SettingsTab } from './SettingsTab'
+import { VaultDashboardTab } from './VaultDashboardTab'
+
+type PopupTab = 'vault' | 'claim' | 'settings'
+
+export function App() {
+  const [booting, setBooting] = useState(true)
+  const [keystoreMeta, setKeystoreMeta] = useState<KeystorePublicMetadata | null>(null)
+  const [settings, setSettings] = useState<QKeepNetworkSettings>(LOCAL_TESTNET_PRESET)
+  const [activeTab, setActiveTab] = useState<PopupTab>('vault')
+  const [sessionPassphrase, setSessionPassphrase] = useState('')
+
+  const [vault, setVault] = useState<DecodedVaultView | null>(null)
+  const [protocolStats, setProtocolStats] = useState<DecodedProtocolStats | null>(null)
+  const [walletBalanceQu, setWalletBalanceQu] = useState<bigint | null>(null)
+  const [currentEpoch, setCurrentEpoch] = useState(0)
+  const [currentTick, setCurrentTick] = useState(0)
+  const [rpcOnline, setRpcOnline] = useState<boolean | null>(null)
+  const [refreshing, setRefreshing] = useState(false)
+  const [copiedId, setCopiedId] = useState(false)
+
+  const syncChainState = useCallback(
+    async (meta: KeystorePublicMetadata | null, net: QKeepNetworkSettings) => {
+      if (!meta) return
+      setRefreshing(true)
+      const rpc = new QKeepRpcClient(net)
+      try {
+        const [tickRes, balRes, vaultRes, statsRes] = await Promise.allSettled([
+          rpc.getTickSnapshot(),
+          rpc.getBalance(meta.identity),
+          rpc.getVault(meta.identity),
+          rpc.getProtocolStats(),
+        ])
+
+        let online = false
+        if (tickRes.status === 'fulfilled') {
+          setCurrentTick(tickRes.value.tick)
+          if (tickRes.value.epoch > 0) setCurrentEpoch(tickRes.value.epoch)
+          online = true
+        }
+        if (balRes.status === 'fulfilled') {
+          setWalletBalanceQu(balRes.value.balanceQu)
+          online = true
+        }
+        if (vaultRes.status === 'fulfilled') {
+          setVault(vaultRes.value)
+          online = true
+        }
+        if (statsRes.status === 'fulfilled') {
+          setProtocolStats(statsRes.value)
+          if (statsRes.value.currentEpoch > 0) {
+            setCurrentEpoch(statsRes.value.currentEpoch)
+          }
+          online = true
+        }
+        setRpcOnline(online)
+
+        if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+          void chrome.runtime.sendMessage({ type: 'QKEEP_SYNC_NOW' }).catch(() => undefined)
+        }
+      } finally {
+        setRefreshing(false)
+      }
+    },
+    [],
+  )
+
+  useEffect(() => {
+    void (async () => {
+      const [meta, net] = await Promise.all([loadKeystoreMetadata(), loadNetworkSettings()])
+      setKeystoreMeta(meta)
+      setSettings(net)
+      setBooting(false)
+      if (meta) {
+        await syncChainState(meta, net)
+      }
+    })()
+  }, [syncChainState])
+
+  async function handleCopyIdentity() {
+    if (!keystoreMeta) return
+    await navigator.clipboard.writeText(keystoreMeta.identity)
+    setCopiedId(true)
+    setTimeout(() => setCopiedId(false), 1800)
+  }
+
+  if (booting) {
+    return (
+      <div className="flex min-h-[600px] items-center justify-center bg-slate-950 text-xs text-slate-400">
+        Loading QKeep Vault...
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex min-h-[600px] w-[420px] flex-col bg-slate-950 text-slate-100">
+      {/* Top Header */}
+      <header className="flex items-center justify-between border-b border-slate-800/90 bg-slate-900/95 px-3.5 py-2.5">
+        <div className="flex items-center gap-2">
+          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/30">
+            <Shield className="h-4 w-4" />
+          </div>
+          <div>
+            <div className="flex items-center gap-1.5">
+              <span className="text-sm font-bold tracking-tight text-white">QKeep</span>
+              <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[9px] text-emerald-400">
+                SC #{settings.contractIndex}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 text-[10px] text-slate-400">
+              <span
+                className={`inline-block h-1.5 w-1.5 rounded-full ${
+                  rpcOnline === null
+                    ? 'bg-slate-500'
+                    : rpcOnline
+                      ? 'bg-emerald-400'
+                      : 'bg-rose-500'
+                }`}
+              />
+              <span>
+                {settings.preset === 'mainnet'
+                  ? 'Mainnet'
+                  : settings.preset === 'local-testnet'
+                    ? 'Testnet :50420'
+                    : 'Custom RPC'}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {keystoreMeta && (
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void handleCopyIdentity()}
+              title={keystoreMeta.identity}
+              className="flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-950 px-2 py-1 font-mono text-[10px] text-slate-300 hover:border-slate-700"
+            >
+              <span>
+                {keystoreMeta.identity.slice(0, 6)}…{keystoreMeta.identity.slice(-4)}
+              </span>
+              {copiedId ? (
+                <Check className="h-3 w-3 text-emerald-400" />
+              ) : (
+                <Copy className="h-3 w-3 text-slate-500" />
+              )}
+            </button>
+            <button
+              type="button"
+              disabled={refreshing}
+              onClick={() => void syncChainState(keystoreMeta, settings)}
+              title="Refresh chain state"
+              className="rounded-lg border border-slate-800 bg-slate-950 p-1.5 text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+        )}
+      </header>
+
+      {/* Main Content */}
+      {!keystoreMeta ? (
+        <main className="flex-1 overflow-y-auto">
+          <OnboardingView
+            onCompleted={(meta, pass) => {
+              setKeystoreMeta(meta)
+              setSessionPassphrase(pass)
+              void syncChainState(meta, settings)
+            }}
+          />
+        </main>
+      ) : (
+        <>
+          <main className="flex-1 overflow-y-auto">
+            {activeTab === 'vault' && (
+              <VaultDashboardTab
+                identity={keystoreMeta.identity}
+                walletBalanceQu={walletBalanceQu}
+                currentEpoch={currentEpoch}
+                currentTick={currentTick}
+                vault={vault}
+                protocolStats={protocolStats}
+                settings={settings}
+                sessionPassphrase={sessionPassphrase}
+                onSessionPassphrase={setSessionPassphrase}
+                onRefresh={() => syncChainState(keystoreMeta, settings)}
+              />
+            )}
+            {activeTab === 'claim' && (
+              <HeirClaimTab
+                currentEpoch={currentEpoch}
+                settings={settings}
+                sessionPassphrase={sessionPassphrase}
+                onSessionPassphrase={setSessionPassphrase}
+              />
+            )}
+            {activeTab === 'settings' && (
+              <SettingsTab
+                keystoreMeta={keystoreMeta}
+                settings={settings}
+                sessionPassphrase={sessionPassphrase}
+                onSessionPassphrase={setSessionPassphrase}
+                onSettingsSaved={async (next) => {
+                  setSettings(next)
+                  await syncChainState(keystoreMeta, next)
+                }}
+                onKeystoreCleared={() => {
+                  setKeystoreMeta(null)
+                  setSessionPassphrase('')
+                  setVault(null)
+                }}
+              />
+            )}
+          </main>
+
+          {/* Bottom Tab Navigation */}
+          <nav className="grid grid-cols-3 border-t border-slate-800 bg-slate-900/95 p-1.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setActiveTab('vault')}
+              className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 font-medium transition ${
+                activeTab === 'vault'
+                  ? 'bg-emerald-600/20 text-emerald-300'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Shield className="h-3.5 w-3.5" />
+              <span>My Vault</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('claim')}
+              className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 font-medium transition ${
+                activeTab === 'claim'
+                  ? 'bg-emerald-600/20 text-emerald-300'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              <span>Heir Claim</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('settings')}
+              className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 font-medium transition ${
+                activeTab === 'settings'
+                  ? 'bg-emerald-600/20 text-emerald-300'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Settings className="h-3.5 w-3.5" />
+              <span>Network</span>
+            </button>
+          </nav>
+        </>
+      )}
+    </div>
+  )
+}
