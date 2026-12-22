@@ -7,7 +7,12 @@ import {
   NOTIFY_FLAG_HEIR,
   NOTIFY_FLAG_PRINCIPAL,
 } from '../lib/crypto/contact-seal'
-import { buildAndSignQubicTransaction, contractIndexToPublicKey32 } from '../lib/crypto/qubic-keys'
+import {
+  buildAndSignQubicTransaction,
+  contractIndexToPublicKey32,
+  publicKey32ToIdentity,
+} from '../lib/crypto/qubic-keys'
+import { computeHeirCommitHash } from '../lib/crypto/k12'
 import {
   bytesToBase64,
   bytesToHex,
@@ -38,6 +43,7 @@ import {
   encodeUpdateBeneficiaryInput,
   SIZEOF_CREATE_VAULT_INPUT,
   SIZEOF_GET_HEIR_COMMITMENT_OUTPUT,
+  SIZEOF_GET_HEIR_COMMITMENT_OUTPUT_V01,
   SIZEOF_GET_PROTOCOL_STATS_OUTPUT,
   SIZEOF_GET_VAULT_CONTACT_BLOBS_OUTPUT,
   SIZEOF_GET_VAULT_OUTPUT,
@@ -45,6 +51,11 @@ import {
   SIZEOF_UPDATE_BENEFICIARY_INPUT,
 } from '../lib/qkeep/codec'
 import { QKeepProcedureId, VaultState } from '../lib/qkeep/constants'
+import {
+  buildHeirRecoveryKit,
+  parseAndVerifyHeirRecoveryKit,
+  rebuildKitFromChainCommitment,
+} from '../lib/qkeep/recovery-kit'
 import { LOCAL_TESTNET_PRESET, MAINNET_PRESET, QKeepRpcClient } from '../lib/rpc/client'
 
 function makeNonZeroId(seedByte: number): Uint8Array {
@@ -54,14 +65,17 @@ function makeNonZeroId(seedByte: number): Uint8Array {
 }
 
 describe('QKeep.h Binary Struct Layouts, Contact Seal, Deadline Badges & RPC Client', () => {
-  it('encodes all 9 QKeep procedure inputs + INITIALIZE descriptor + QUtil burn matching g++ offsets', () => {
+  it('encodes all 9 QKeep procedure inputs + INITIALIZE descriptor + QUtil burn matching v0.2 WireLayoutPins', () => {
     const commit = makeNonZeroId(0x21)
+    const salt32 = makeNonZeroId(0x61)
+    const newSalt32 = makeNonZeroId(0x81)
     const primary = new Uint8Array(208).fill(0xa5)
     const backup = new Uint8Array(208).fill(0x5a)
 
-    // 1. createVault_input = 464B
+    // 1. createVault_input = 496B (v0.2: salt32 @ 32..64)
     const createBuf = encodeCreateVaultInput({
       beneficiaryCommitHash32: commit,
+      salt32,
       graceEpochs: 4,
       nudgeEpochs: 2,
       challengeEpochs: 3,
@@ -73,21 +87,42 @@ describe('QKeep.h Binary Struct Layouts, Contact Seal, Deadline Badges & RPC Cli
       backupEncryptedContact208: backup,
     })
     expect(createBuf.byteLength).toBe(SIZEOF_CREATE_VAULT_INPUT)
-    expect(createBuf.byteLength).toBe(464)
+    expect(createBuf.byteLength).toBe(496)
     expect(bytesToHex(createBuf.subarray(0, 32))).toBe(bytesToHex(commit))
-    expect(readU16LE(createBuf, 32)).toBe(4)
-    expect(readU16LE(createBuf, 34)).toBe(2)
-    expect(readU16LE(createBuf, 36)).toBe(3)
-    expect(createBuf[38]).toBe(3)
-    expect(createBuf[39]).toBe(96)
-    expect(createBuf[40]).toBe(80)
-    expect(createBuf[41]).toBe(0) // alignment padding byte @ 41
-    expect(readU16LE(createBuf, 42)).toBe(7)
-    expect(createBuf[44]).toBe(0xa5)
-    expect(createBuf[251]).toBe(0xa5)
-    expect(createBuf[252]).toBe(0x5a)
-    expect(createBuf[459]).toBe(0x5a)
-    expect(Array.from(createBuf.subarray(460, 464))).toEqual([0, 0, 0, 0]) // tail pad @ 460..463
+    expect(bytesToHex(createBuf.subarray(32, 64))).toBe(bytesToHex(salt32))
+    expect(readU16LE(createBuf, 64)).toBe(4)
+    expect(readU16LE(createBuf, 66)).toBe(2)
+    expect(readU16LE(createBuf, 68)).toBe(3)
+    expect(createBuf[70]).toBe(3)
+    expect(createBuf[71]).toBe(96)
+    expect(createBuf[72]).toBe(80)
+    expect(createBuf[73]).toBe(0) // alignment padding byte @ 73
+    expect(readU16LE(createBuf, 74)).toBe(7)
+    expect(createBuf[76]).toBe(0xa5)
+    expect(createBuf[283]).toBe(0xa5)
+    expect(createBuf[284]).toBe(0x5a)
+    expect(createBuf[491]).toBe(0x5a)
+    expect(Array.from(createBuf.subarray(492, 496))).toEqual([0, 0, 0, 0]) // tail pad @ 492..495
+
+    // All-zero salt32 is explicitly permitted (no NULL_ID restriction on salt), wrong length rejected
+    const zeroSaltCreate = encodeCreateVaultInput({
+      beneficiaryCommitHash32: commit,
+      salt32: new Uint8Array(32),
+      graceEpochs: 4,
+      nudgeEpochs: 2,
+      challengeEpochs: 2,
+    })
+    expect(zeroSaltCreate.byteLength).toBe(496)
+    expect(Array.from(zeroSaltCreate.subarray(32, 64))).toEqual(new Array(32).fill(0))
+    expect(() =>
+      encodeCreateVaultInput({
+        beneficiaryCommitHash32: commit,
+        salt32: new Uint8Array(31),
+        graceEpochs: 4,
+        nudgeEpochs: 2,
+        challengeEpochs: 2,
+      }),
+    ).toThrow(RangeError)
 
     // 2. deposit_input = 0B, 3. heartbeat_input = 0B, 9. cancelAndWithdraw_input = 0B
     expect(encodeDepositInput().byteLength).toBe(0)
@@ -99,9 +134,10 @@ describe('QKeep.h Binary Struct Layouts, Contact Seal, Deadline Badges & RPC Cli
     expect(extBuf.byteLength).toBe(2)
     expect(readU16LE(extBuf, 0)).toBe(12)
 
-    // 5. updateBeneficiary_input = 456B
+    // 5. updateBeneficiary_input = 488B (v0.2: newSalt32 @ 32..64)
     const updBuf = encodeUpdateBeneficiaryInput({
       newBeneficiaryCommitHash32: commit,
+      newSalt32,
       updateContactBlobs: true,
       notifyFlags: 1,
       primaryCipherLen: 64,
@@ -110,14 +146,32 @@ describe('QKeep.h Binary Struct Layouts, Contact Seal, Deadline Badges & RPC Cli
       primaryEncryptedContact208: primary,
     })
     expect(updBuf.byteLength).toBe(SIZEOF_UPDATE_BENEFICIARY_INPUT)
-    expect(updBuf.byteLength).toBe(456)
-    expect(updBuf[32]).toBe(1)
-    expect(updBuf[33]).toBe(1)
-    expect(updBuf[34]).toBe(64)
-    expect(updBuf[35]).toBe(0)
-    expect(readU16LE(updBuf, 36)).toBe(2)
-    expect(updBuf[38]).toBe(0xa5)
-    expect(Array.from(updBuf.subarray(454, 456))).toEqual([0, 0]) // tail pad @ 454..455
+    expect(updBuf.byteLength).toBe(488)
+    expect(bytesToHex(updBuf.subarray(0, 32))).toBe(bytesToHex(commit))
+    expect(bytesToHex(updBuf.subarray(32, 64))).toBe(bytesToHex(newSalt32))
+    expect(updBuf[64]).toBe(1)
+    expect(updBuf[65]).toBe(1)
+    expect(updBuf[66]).toBe(64)
+    expect(updBuf[67]).toBe(0)
+    expect(readU16LE(updBuf, 68)).toBe(2)
+    expect(updBuf[70]).toBe(0xa5)
+    expect(updBuf[277]).toBe(0xa5)
+    expect(updBuf[278]).toBe(0)
+    expect(Array.from(updBuf.subarray(486, 488))).toEqual([0, 0]) // tail pad @ 486..487
+
+    // All-zero newSalt32 allowed, wrong length rejected
+    expect(
+      encodeUpdateBeneficiaryInput({
+        newBeneficiaryCommitHash32: commit,
+        newSalt32: new Uint8Array(32),
+      }).byteLength,
+    ).toBe(488)
+    expect(() =>
+      encodeUpdateBeneficiaryInput({
+        newBeneficiaryCommitHash32: commit,
+        newSalt32: new Uint8Array(16),
+      }),
+    ).toThrow(RangeError)
 
     // 6. triggerNudge_input = 32B, 8. finalizeClaim_input = 32B
     const principal = makeNonZeroId(0x31)
@@ -149,7 +203,7 @@ describe('QKeep.h Binary Struct Layouts, Contact Seal, Deadline Badges & RPC Cli
     expect(readU32LE(burnBuf, 0)).toBe(30)
   })
 
-  it('decodes getVault (160B), getVaultContactBlobs (422B), getProtocolStats (56B), and getHeirCommitment (112B)', () => {
+  it('decodes getVault (160B), getVaultContactBlobs (422B), getProtocolStats (56B), and getHeirCommitment (184B + 112B v0.1 fallback)', () => {
     const rawVault = new Uint8Array(SIZEOF_GET_VAULT_OUTPUT)
     rawVault[0] = 1
     rawVault[1] = VaultState.ALIVE
@@ -209,15 +263,107 @@ describe('QKeep.h Binary Struct Layouts, Contact Seal, Deadline Badges & RPC Cli
     expect(blobs.primaryCipherLen).toBe(88)
     expect(blobs.relayerKeyEpoch).toBe(1)
 
+    // v0.2 184-byte getHeirCommitment_output with appended salt32, pendingSalt32, and epochs
+    expect(SIZEOF_GET_HEIR_COMMITMENT_OUTPUT).toBe(184)
     const rawHeir = new Uint8Array(SIZEOF_GET_HEIR_COMMITMENT_OUTPUT)
+    const chainSalt = makeNonZeroId(0x21)
+    const pendingSalt = makeNonZeroId(0x32)
     rawHeir[0] = 1
     rawHeir[1] = VaultState.ALIVE
     rawHeir.set(activeCommit, 8)
     writeU16LE(rawHeir, 72, 240)
+    rawHeir.set(chainSalt, 112)
+    rawHeir.set(pendingSalt, 144)
+    writeU16LE(rawHeir, 176, 6)
+    writeU16LE(rawHeir, 178, 3)
+    writeU16LE(rawHeir, 180, 2)
     const heirView = decodeGetHeirCommitmentOutput(rawHeir)
     expect(heirView.found).toBe(true)
     expect(heirView.activeBeneficiaryCommitHex).toBe(bytesToHex(activeCommit, true))
     expect(heirView.pendingBeneficiaryActivationEpoch).toBe(240)
+    expect(bytesToHex(heirView.salt32, true)).toBe(bytesToHex(chainSalt, true))
+    expect(heirView.saltHex).toBe(bytesToHex(chainSalt, true))
+    expect(bytesToHex(heirView.pendingSalt32, true)).toBe(bytesToHex(pendingSalt, true))
+    expect(heirView.pendingSaltHex).toBe(bytesToHex(pendingSalt, true))
+    expect(heirView.graceEpochs).toBe(6)
+    expect(heirView.nudgeEpochs).toBe(3)
+    expect(heirView.challengeEpochs).toBe(2)
+
+    // v0.1 112-byte lagging-node fallback: core fields decode, appended fields default to zeros
+    const shortHeir = rawHeir.slice(0, SIZEOF_GET_HEIR_COMMITMENT_OUTPUT_V01)
+    expect(shortHeir.byteLength).toBe(112)
+    const legacyView = decodeGetHeirCommitmentOutput(shortHeir)
+    expect(legacyView.found).toBe(true)
+    expect(legacyView.activeBeneficiaryCommitHex).toBe(bytesToHex(activeCommit, true))
+    expect(legacyView.pendingBeneficiaryActivationEpoch).toBe(240)
+    expect(Array.from(legacyView.salt32)).toEqual(new Array(32).fill(0))
+    expect(Array.from(legacyView.pendingSalt32)).toEqual(new Array(32).fill(0))
+    expect(legacyView.saltHex).toBe('00'.repeat(32))
+    expect(legacyView.pendingSaltHex).toBe('00'.repeat(32))
+    expect(legacyView.graceEpochs).toBe(0)
+    expect(legacyView.nudgeEpochs).toBe(0)
+    expect(legacyView.challengeEpochs).toBe(0)
+  })
+
+  it('builds, parses, and rebuilds HeirRecoveryKitV1 with optional heirSeed and chain salt', () => {
+    const principalPk = makeNonZeroId(0x11)
+    const beneficiaryPk = makeNonZeroId(0x22)
+    const salt32 = makeNonZeroId(0x33)
+    const principalIdentity = publicKey32ToIdentity(principalPk)
+    const beneficiaryIdentity = publicKey32ToIdentity(beneficiaryPk)
+    const heirSeed = 'abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabc'
+
+    const built = buildHeirRecoveryKit({
+      contractIndex: 30,
+      networkLabel: 'Local Testnet',
+      principalIdentity,
+      beneficiaryIdentity,
+      salt32,
+      graceEpochs: 4,
+      nudgeEpochs: 2,
+      challengeEpochs: 2,
+      heirSeed,
+    })
+    expect(built.kit.schema).toBe('qkeep-heir-recovery-kit-v1')
+    expect(built.kit.heirSeed).toBe(heirSeed)
+    expect(bytesToHex(built.salt32, true)).toBe(bytesToHex(salt32, true))
+
+    const parsed = parseAndVerifyHeirRecoveryKit(JSON.stringify(built.kit))
+    expect(parsed.kit.heirSeed).toBe(heirSeed)
+    expect(parsed.computedCommitHashHex).toBe(built.kit.commitHashHex)
+
+    // Rebuild kit directly from a 184-byte getHeirCommitment_output
+    const commitHash = computeHeirCommitHash(principalPk, beneficiaryPk, salt32)
+    const rawCommitment = new Uint8Array(SIZEOF_GET_HEIR_COMMITMENT_OUTPUT)
+    rawCommitment[0] = 1
+    rawCommitment[1] = VaultState.ALIVE
+    rawCommitment.set(commitHash, 8)
+    rawCommitment.set(salt32, 112)
+    writeU16LE(rawCommitment, 176, 8)
+    writeU16LE(rawCommitment, 178, 3)
+    writeU16LE(rawCommitment, 180, 2)
+
+    const decoded = decodeGetHeirCommitmentOutput(rawCommitment)
+    const rebuilt = rebuildKitFromChainCommitment({
+      commitment: decoded,
+      contractIndex: 30,
+      networkLabel: 'Local Testnet',
+      principalIdentity,
+      beneficiaryIdentity,
+    })
+    expect(rebuilt.kit.schema).toBe('qkeep-heir-recovery-kit-v1')
+    expect(rebuilt.kit.source).toBe('chain-redownload')
+    expect(rebuilt.kit.saltHex).toBe(bytesToHex(salt32, true))
+    expect(rebuilt.kit.commitHashHex).toBe(bytesToHex(commitHash, true))
+    expect(rebuilt.kit.graceEpochs).toBe(8)
+    expect(rebuilt.kit.nudgeEpochs).toBe(3)
+    expect(rebuilt.kit.challengeEpochs).toBe(2)
+    expect(rebuilt.kit.heirSeed).toBeUndefined()
+    expect(rebuilt.commitMatches).toBe(true)
+
+    const reParsed = parseAndVerifyHeirRecoveryKit(JSON.stringify(rebuilt.kit))
+    expect(reParsed.kit.source).toBe('chain-redownload')
+    expect(reParsed.computedCommitHashHex).toBe(bytesToHex(commitHash, true))
   })
 
   it('seals and opens libsodium-compatible crypto_box_seal contact blobs within 208 bytes', () => {
@@ -350,7 +496,7 @@ describe('QKeep.h Binary Struct Layouts, Contact Seal, Deadline Badges & RPC Cli
     expect(stats.currentEpoch).toBe(235)
     expect(stats.activeVaultCount).toBe(7n)
 
-    // Sign a real createVault tx and broadcast over JSON-RPC
+    // Sign a real createVault tx (v0.2 496B input) and broadcast over JSON-RPC
     const signed = await buildAndSignQubicTransaction({
       seedInput: 'abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabc',
       destinationPublicKey32: contractIndexToPublicKey32(30),
@@ -359,6 +505,7 @@ describe('QKeep.h Binary Struct Layouts, Contact Seal, Deadline Badges & RPC Cli
       inputType: QKeepProcedureId.createVault,
       inputBytes: encodeCreateVaultInput({
         beneficiaryCommitHash32: makeNonZeroId(0x99),
+        salt32: makeNonZeroId(0xaa),
         graceEpochs: 4,
         nudgeEpochs: 2,
         challengeEpochs: 2,
@@ -367,6 +514,38 @@ describe('QKeep.h Binary Struct Layouts, Contact Seal, Deadline Badges & RPC Cli
     const receipt = await bobClient.broadcastTransaction(signed.signedTx)
     expect(receipt.txId).toBe(signed.txId)
     expect(receipt.endpointUsed).toBe('http://127.0.0.1:50420/qubic')
+
+    // Verify getHeirCommitment (fn 4, 184B v0.2 output) accepts both Uint8Array and identity string
+    const rawCommitment = new Uint8Array(SIZEOF_GET_HEIR_COMMITMENT_OUTPUT)
+    const expectedSalt = makeNonZeroId(0x42)
+    rawCommitment[0] = 1
+    rawCommitment[1] = VaultState.ALIVE
+    rawCommitment.set(makeNonZeroId(0x99), 8)
+    rawCommitment.set(expectedSalt, 112)
+    writeU16LE(rawCommitment, 176, 4)
+    writeU16LE(rawCommitment, 178, 2)
+    writeU16LE(rawCommitment, 180, 2)
+
+    const mockCommitmentFetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { inputType?: number; inputSize?: number }
+      expect(body.inputType).toBe(4)
+      expect(body.inputSize).toBe(32)
+      return new Response(JSON.stringify({ responseData: bytesToBase64(rawCommitment) }), {
+        status: 200,
+      })
+    })
+    const commitClient = new QKeepRpcClient(
+      { ...LOCAL_TESTNET_PRESET, primaryRpcUrl: 'http://127.0.0.1:41841', fallbackRpcUrls: [] },
+      mockCommitmentFetch as unknown as typeof fetch,
+    )
+    const principalPk32 = makeNonZeroId(0x55)
+    const fromPk = await commitClient.getHeirCommitment(principalPk32)
+    expect(fromPk.found).toBe(true)
+    expect(fromPk.saltHex).toBe(bytesToHex(expectedSalt, true))
+    expect(fromPk.graceEpochs).toBe(4)
+
+    const fromId = await commitClient.getHeirCommitment(publicKey32ToIdentity(principalPk32))
+    expect(fromId.saltHex).toBe(bytesToHex(expectedSalt, true))
 
     // Verify automatic fallback from 404 `/qubic` to `/live/v1/querySmartContract` on rpc.qubic.org
     const mockFallbackFetch = vi.fn(async (input: RequestInfo | URL) => {
