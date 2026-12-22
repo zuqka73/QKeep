@@ -14,7 +14,9 @@ interface SettingsTabProps {
   keystoreMeta: KeystorePublicMetadata
   settings: QKeepNetworkSettings
   sessionPassphrase: string
+  sessionUnlocked: boolean
   onSessionPassphrase: (pass: string) => void
+  onSessionUnlocked: (unlocked: boolean) => void
   onSettingsSaved: (next: QKeepNetworkSettings) => Promise<void>
   onKeystoreCleared: () => void
 }
@@ -23,7 +25,9 @@ export function SettingsTab({
   keystoreMeta,
   settings,
   sessionPassphrase,
+  sessionUnlocked,
   onSessionPassphrase,
+  onSessionUnlocked,
   onSettingsSaved,
   onKeystoreCleared,
 }: SettingsTabProps) {
@@ -69,12 +73,14 @@ export function SettingsTab({
   async function handleSeedFeeReserve() {
     setError(null)
     setSavedNotice(null)
-    const pass = (sessionPassphrase || passphraseInput).trim()
-    if (!pass) {
+    const pass = sessionUnlocked ? undefined : (sessionPassphrase || passphraseInput).trim()
+    if (!sessionUnlocked && !pass) {
       setError('Enter your keystore passphrase to sign QUtil.BurnQubicForContract.')
       return
     }
-    onSessionPassphrase(pass)
+    if (pass) {
+      onSessionPassphrase(pass)
+    }
     setBusy(true)
     try {
       const res = await submitBurnForQKeepReserveTx({
@@ -83,6 +89,7 @@ export function SettingsTab({
         settings: draft,
         burnAmountQu: BigInt(burnAmountQu.replace(/[,\s_]/g, '')),
       })
+      onSessionUnlocked(true)
       setSavedNotice(`Contract #${draft.contractIndex} fee reserve funded (txId: ${res.receipt.txId})`)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Fee reserve burn failed')
@@ -218,7 +225,7 @@ export function SettingsTab({
           Invokes <code className="text-slate-300">QUtil.BurnQubicForContract({draft.contractIndex})</code>{' '}
           so OC notifications have free Spectrum surplus above locked vault custody.
         </p>
-        {!sessionPassphrase && (
+        {!sessionUnlocked && !sessionPassphrase && (
           <input
             type="password"
             value={passphraseInput}

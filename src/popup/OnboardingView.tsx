@@ -10,6 +10,7 @@ import {
   type ImportedQubicVaultAccount,
 } from '../lib/keystore/qubic-net-import'
 import {
+  cacheSessionSeed,
   saveEncryptedKeystore,
   type KeystoreKdfType,
   type KeystorePublicMetadata,
@@ -156,6 +157,9 @@ export function OnboardingView({ onCompleted }: OnboardingViewProps) {
         label,
         kdf,
       })
+      // Cache decrypted seed in memory-only chrome.storage.session so first-run setup
+      // does not immediately re-prompt for the passphrase just entered.
+      await cacheSessionSeed(seedToSave, meta.identity)
       onCompleted(meta, passphrase)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to encrypt identity keystore')

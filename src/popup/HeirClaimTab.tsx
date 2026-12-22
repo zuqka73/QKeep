@@ -1,4 +1,4 @@
-import { CheckCircle2, FileUp, KeyRound, ShieldAlert } from 'lucide-react'
+import { Check, CheckCircle2, Copy, FileUp, KeyRound, ShieldAlert } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { type DecodedVaultView } from '../lib/qkeep/codec'
 import {
@@ -9,6 +9,7 @@ import {
   VaultState,
 } from '../lib/qkeep/constants'
 import { parseAndVerifyHeirRecoveryKit } from '../lib/qkeep/recovery-kit'
+import { formatEpochWithDate } from '../lib/qkeep/setup-checklist'
 import { submitFinalizeClaimTx, submitInitiateClaimTx } from '../lib/qkeep/transactions'
 import { QKeepRpcClient, type QKeepNetworkSettings } from '../lib/rpc/client'
 
@@ -16,14 +17,18 @@ interface HeirClaimTabProps {
   currentEpoch: number
   settings: QKeepNetworkSettings
   sessionPassphrase: string
+  sessionUnlocked: boolean
   onSessionPassphrase: (pass: string) => void
+  onSessionUnlocked: (unlocked: boolean) => void
 }
 
 export function HeirClaimTab({
   currentEpoch,
   settings,
   sessionPassphrase,
+  sessionUnlocked,
   onSessionPassphrase,
+  onSessionUnlocked,
 }: HeirClaimTabProps) {
   const [kitText, setKitText] = useState('')
   const [passphraseInput, setPassphraseInput] = useState(sessionPassphrase)
@@ -32,6 +37,7 @@ export function HeirClaimTab({
   const [busy, setBusy] = useState<string | null>(null)
   const [txId, setTxId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [copiedHeirSeed, setCopiedHeirSeed] = useState(false)
 
   const rpc = useMemo(() => new QKeepRpcClient(settings), [settings])
   const effectivePassphrase = sessionPassphrase || passphraseInput
@@ -65,7 +71,10 @@ export function HeirClaimTab({
     }
   }
 
-  function requirePassphrase(): string {
+  function requirePassphrase(): string | undefined {
+    if (sessionUnlocked) {
+      return undefined
+    }
     const p = effectivePassphrase.trim()
     if (!p) {
       throw new Error('Enter your QKeep keystore passphrase to sign the claim transaction.')
@@ -88,6 +97,7 @@ export function HeirClaimTab({
         beneficiaryPublicKey32: parsedKit.beneficiaryPublicKey32,
         salt32: parsedKit.salt32,
       })
+      onSessionUnlocked(true)
       setTxId(res.receipt.txId)
       await inspectTargetVault(kitText)
     } catch (err) {
@@ -109,6 +119,7 @@ export function HeirClaimTab({
         settings,
         principalPublicKey32: parsedKit.principalPublicKey32,
       })
+      onSessionUnlocked(true)
       setTxId(res.receipt.txId)
       await inspectTargetVault(kitText)
     } catch (err) {
@@ -201,6 +212,23 @@ export function HeirClaimTab({
               {parsedKit.kit.beneficiaryIdentity}
             </span>
           </div>
+          {parsedKit.kit.heirSeed && (
+            <div className="flex items-center justify-between rounded-lg border border-amber-500/30 bg-amber-950/30 px-2 py-1.5 text-[10px] text-amber-200">
+              <span>This kit includes the heir account seed (v1 plaintext).</span>
+              <button
+                type="button"
+                onClick={async () => {
+                  await navigator.clipboard.writeText(parsedKit.kit.heirSeed ?? '')
+                  setCopiedHeirSeed(true)
+                  setTimeout(() => setCopiedHeirSeed(false), 1800)
+                }}
+                className="flex shrink-0 items-center gap-1 rounded bg-slate-900 px-1.5 py-0.5 text-amber-300 hover:bg-slate-800"
+              >
+                {copiedHeirSeed ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                <span>{copiedHeirSeed ? 'Copied' : 'Copy Seed'}</span>
+              </button>
+            </div>
+          )}
 
           {targetVault && (
             <div className="mt-2 space-y-1.5 rounded-lg bg-slate-950 p-2.5">
@@ -227,11 +255,11 @@ export function HeirClaimTab({
                     </span>
                   </div>
                   <div className="flex justify-between text-[10px] text-slate-400">
-                    <span>Claim Opens: Ep {targetVault.claimOpenEpoch}</span>
+                    <span>Claim Opens: {formatEpochWithDate(targetVault.claimOpenEpoch, chainEpoch)}</span>
                     <span>
                       Finalize Eligible:{' '}
                       {targetVault.state === VaultState.CLAIMABLE
-                        ? `Ep ${targetVault.claimFinalizeEpoch}`
+                        ? formatEpochWithDate(targetVault.claimFinalizeEpoch, chainEpoch)
                         : `+${targetVault.challengeEpochs} ep after initiate`}
                     </span>
                   </div>
@@ -240,7 +268,7 @@ export function HeirClaimTab({
             </div>
           )}
 
-          {!sessionPassphrase && (
+          {!sessionUnlocked && !sessionPassphrase && (
             <input
               type="password"
               value={passphraseInput}

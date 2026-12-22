@@ -1,6 +1,8 @@
-import { Check, Copy, KeyRound, RefreshCw, Settings, Shield } from 'lucide-react'
+import { Check, Copy, KeyRound, Lock, RefreshCw, Settings, Shield } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import {
+  clearCachedSessionSeed,
+  hasCachedSessionUnlock,
   loadKeystoreMetadata,
   type KeystorePublicMetadata,
 } from '../lib/keystore/vault-keystore'
@@ -24,6 +26,7 @@ export function App() {
   const [settings, setSettings] = useState<QKeepNetworkSettings>(LOCAL_TESTNET_PRESET)
   const [activeTab, setActiveTab] = useState<PopupTab>('vault')
   const [sessionPassphrase, setSessionPassphrase] = useState('')
+  const [sessionUnlocked, setSessionUnlocked] = useState(false)
 
   const [vault, setVault] = useState<DecodedVaultView | null>(null)
   const [protocolStats, setProtocolStats] = useState<DecodedProtocolStats | null>(null)
@@ -85,12 +88,22 @@ export function App() {
       const [meta, net] = await Promise.all([loadKeystoreMetadata(), loadNetworkSettings()])
       setKeystoreMeta(meta)
       setSettings(net)
+      if (meta) {
+        const unlocked = await hasCachedSessionUnlock(meta.identity)
+        setSessionUnlocked(unlocked)
+      }
       setBooting(false)
       if (meta) {
         await syncChainState(meta, net)
       }
     })()
   }, [syncChainState])
+
+  async function handleLockSession() {
+    await clearCachedSessionSeed()
+    setSessionUnlocked(false)
+    setSessionPassphrase('')
+  }
 
   async function handleCopyIdentity() {
     if (!keystoreMeta) return
@@ -169,6 +182,16 @@ export function App() {
             >
               <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
             </button>
+            {sessionUnlocked && (
+              <button
+                type="button"
+                onClick={() => void handleLockSession()}
+                title="Lock session (clears cached seed from browser memory)"
+                className="rounded-lg border border-slate-800 bg-slate-950 p-1.5 text-amber-400 hover:border-amber-500/40 hover:bg-slate-800"
+              >
+                <Lock className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         )}
       </header>
@@ -180,6 +203,7 @@ export function App() {
             onCompleted={(meta, pass) => {
               setKeystoreMeta(meta)
               setSessionPassphrase(pass)
+              setSessionUnlocked(true)
               void syncChainState(meta, settings)
             }}
           />
@@ -197,7 +221,10 @@ export function App() {
                 protocolStats={protocolStats}
                 settings={settings}
                 sessionPassphrase={sessionPassphrase}
+                sessionUnlocked={sessionUnlocked}
                 onSessionPassphrase={setSessionPassphrase}
+                onSessionUnlocked={setSessionUnlocked}
+                onWalletBalanceUpdated={setWalletBalanceQu}
                 onRefresh={() => syncChainState(keystoreMeta, settings)}
               />
             )}
@@ -206,7 +233,9 @@ export function App() {
                 currentEpoch={currentEpoch}
                 settings={settings}
                 sessionPassphrase={sessionPassphrase}
+                sessionUnlocked={sessionUnlocked}
                 onSessionPassphrase={setSessionPassphrase}
+                onSessionUnlocked={setSessionUnlocked}
               />
             )}
             {activeTab === 'settings' && (
@@ -214,7 +243,9 @@ export function App() {
                 keystoreMeta={keystoreMeta}
                 settings={settings}
                 sessionPassphrase={sessionPassphrase}
+                sessionUnlocked={sessionUnlocked}
                 onSessionPassphrase={setSessionPassphrase}
+                onSessionUnlocked={setSessionUnlocked}
                 onSettingsSaved={async (next) => {
                   setSettings(next)
                   await syncChainState(keystoreMeta, next)
@@ -222,6 +253,7 @@ export function App() {
                 onKeystoreCleared={() => {
                   setKeystoreMeta(null)
                   setSessionPassphrase('')
+                  setSessionUnlocked(false)
                   setVault(null)
                 }}
               />
