@@ -394,20 +394,26 @@ async function cmdFinalize() {
   console.log('heir baseline:', heirBase.toString());
 
   const ep = await currentEpoch();
-  console.log('current epoch:', ep, '- finalize eligible after challenge epoch matures');
-  let epNow = ep;
-  while (epNow !== null && epNow < ep + 1) {
-    await sleep(30000);
-    epNow = await currentEpoch();
-    console.log(`  epoch ${epNow}`);
-  }
+  console.log('current epoch:', ep, '- challenge epoch may not have matured yet');
 
+  // Robust finalize: resend periodically until CLAIMED. Covers TOO_EARLY (before
+  // claimInitiatedEpoch + challengeEpochs matures) and slow inclusion; sends after
+  // success are harmless no-ops (finalize in CLAIMED state returns INVALID_STATE).
   if (st !== 4) {
-    console.log('submitting finalizeClaim (heir-signed)');
-    await submitProc(heirSecret, heirPublic, QKEEP_PROC_FINALIZE_CLAIM, finalizeClaimInput(publicKey));
-    if (await waitState(4, publicKey) === null) { console.log('FATAL: never reached CLAIMED'); process.exit(1); }
-    console.log('  *** vault CLAIMED ***');
+    const deadline = Date.now() + 45 * 60 * 1000;
+    let attempt = 0;
+    while (Date.now() < deadline) {
+      attempt++;
+      console.log(`  attempt ${attempt}: epoch=${await currentEpoch()} state=${await vaultState(publicKey)}`);
+      await submitProc(heirSecret, heirPublic, QKEEP_PROC_FINALIZE_CLAIM, finalizeClaimInput(publicKey));
+      for (let i = 0; i < 8; i++) {
+        await sleep(45000);
+        if (await vaultState(publicKey) === 4) { console.log('  *** vault CLAIMED ***'); st = 4; break; }
+      }
+      if (st === 4) break;
+    }
   }
+  if (st !== 4) { console.log('FATAL: still not CLAIMED after retries'); process.exit(1); }
 
   await sleep(10000);
   const heirAfter = await bobBalance(heirIdentity);
