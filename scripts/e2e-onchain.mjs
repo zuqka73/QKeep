@@ -261,7 +261,7 @@ async function vaultState(pub) {
   return vv.length >= 1 ? vv[0] : null;
 }
 
-async function waitState(want, pub, tries = 30, delayMs = 5000) {
+async function waitState(want, pub, tries = 120, delayMs = 5000) {
   for (let i = 0; i < tries; i++) {
     await sleep(delayMs);
     const s = await vaultState(pub);
@@ -376,6 +376,49 @@ async function cmdClaim() {
   console.log(delta >= expectedNet ? '*** FULL HEIR-CLAIM E2E PROVEN ON-CHAIN ***' : '*** CLAIM E2E DONE - verify numbers above ***');
 }
 
+// Resume-after-CLAIMABLE: wait for the challenge epoch, finalize, verify payout.
+async function cmdFinalize() {
+  const { publicKey } = await devKeys();
+  const heirSecret = await privateKeyFromSeed(HEIR_SEED);
+  const heirPublic = await publicKeyFromSeed(HEIR_SEED);
+  const heirIdentity = await identityFromSeed(HEIR_SEED);
+
+  let st = await vaultState(publicKey);
+  console.log('vault state now:', st, st === 3 ? '(CLAIMABLE)' : st === 4 ? '(already CLAIMED)' : '');
+  if (st !== 3 && st !== 4) { console.log('FATAL: vault not CLAIMABLE'); process.exit(1); }
+  if (st === 4) { console.log('finalize already done; verifying only'); }
+
+  const heirBase = await bobBalance(heirIdentity);
+  console.log('heir baseline:', heirBase.toString());
+
+  const ep = await currentEpoch();
+  console.log('current epoch:', ep, '- finalize eligible after challenge epoch matures');
+  let epNow = ep;
+  while (epNow !== null && epNow < ep + 1) {
+    await sleep(30000);
+    epNow = await currentEpoch();
+    console.log(`  epoch ${epNow}`);
+  }
+
+  if (st !== 4) {
+    console.log('submitting finalizeClaim (heir-signed)');
+    await submitProc(heirSecret, heirPublic, QKEEP_PROC_FINALIZE_CLAIM, finalizeClaimInput(publicKey));
+    if (await waitState(4, publicKey) === null) { console.log('FATAL: never reached CLAIMED'); process.exit(1); }
+    console.log('  *** vault CLAIMED ***');
+  }
+
+  await sleep(10000);
+  const heirAfter = await bobBalance(heirIdentity);
+  const delta = heirAfter - heirBase;
+  const stats = await query(QKEEP_INDEX, 3, new Uint8Array(0));
+  const sv = Buffer.from(stats.responseData, 'base64');
+  const dv = new DataView(sv.buffer, sv.byteOffset, sv.byteLength);
+  const expectedNet = BigInt(DEPOSIT_QU) * 9975n / 10000n;
+  console.log(`heir delta: ${delta.toString()} | deposit ${DEPOSIT_QU} | expected net >= ${expectedNet} (0.25% fee)`);
+  console.log(`stats: epoch=${dv.getUint16(2, true)} totalClaimedQu=${dv.getBigInt64(32, true)} dividendsQu=${dv.getBigInt64(40, true)}`);
+  console.log(delta >= expectedNet ? '*** FULL HEIR-CLAIM E2E PROVEN ON-CHAIN ***' : '*** verify numbers above ***');
+}
+
 async function cmdStatus() {
   const { publicKey } = await devKeys();
   const stats = await query(QKEEP_INDEX, 3, new Uint8Array(0));
@@ -390,4 +433,4 @@ async function cmdStatus() {
 }
 
 const cmd = process.argv[2] || 'status';
-({ fund: cmdFund, fire: cmdFire, claim: cmdClaim, status: cmdStatus }[cmd] || cmdStatus)().catch(e => { console.error('FATAL:', e); process.exit(1); });
+({ fund: cmdFund, fire: cmdFire, claim: cmdClaim, finalize: cmdFinalize, status: cmdStatus }[cmd] || cmdStatus)().catch(e => { console.error('FATAL:', e); process.exit(1); });
