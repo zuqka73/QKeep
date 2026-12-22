@@ -6,11 +6,12 @@
 // Wire facts (verified against core-lite source Dec 22):
 //   Transaction = 80B header (srcPub32 | dstPub32 | amount s64 | tick u32 | inputType u16 | inputSize u16) + payload + 64B sig
 //   Contract routing: destinationPublicKey = u64 LE contractIndex in first 8 bytes, rest zero (qubic.cpp ~3530)
-//   createVault_input = 464B natural layout: commitHash@0(32) grace@32 nudge@34 challenge@36 notify@38
-//                       pLen@39 bLen@40 (pad@41) relayerEpoch@42 primary@44(208) backup@252(208) tailpad@460(4)
+//   createVault_input = 496B natural layout (v0.2): commitHash@0(32) salt32@32(32) grace@64 nudge@66 challenge@68
+//                       notify@70 pLen@71 bLen@72 (pad@73) relayerEpoch@74 primary@76(208) backup@284(208) tailpad@492(4)
 //   BurnQubicForContract_input = 4B u32 contractIndexBurnedFor; amount carried by tx.amount
 //   INITIALIZE fires automatically at first tick when system.epoch == constructionEpoch (231 = genesis)
 import { privateKeyFromSeed, publicKeyFromSeed, identityFromSeed, buildSignedTransaction, transactionId } from '@qubic-labs/core';
+import { randomBytes } from 'crypto';
 import net from 'net';
 
 // Direct P2P injection into core-lite (RequestResponseHeader: 3B LE total size incl. header,
@@ -108,34 +109,33 @@ async function query(contractIndex, inputType, inputBytes) {
   return r.json();
 }
 
-function createVaultInput(commitHash32) {
-  const b = new Uint8Array(464);
+function createVaultInput(commitHash32, salt32) {
+  const b = new Uint8Array(496);
   const dv = new DataView(b.buffer);
-  b.set(commitHash32, 0);            // beneficiaryCommitHash @0 (32B)
-  dv.setUint16(32, 4, true);          // graceEpochs
-  dv.setUint16(34, 2, true);          // nudgeEpochs
-  dv.setUint16(36, 2, true);          // challengeEpochs
-  b[38] = 3;                          // notifyFlags
-  b[39] = 64;                         // primaryCipherLen
-  b[40] = 64;                         // backupCipherLen
-  // @41 padding stays 0
-  dv.setUint16(42, 1, true);          // relayerKeyEpoch = 1 (matches test wrapper)
-  b.fill(0xA5, 44, 252);              // primaryEncryptedContact (208B)
-  b.fill(0x5A, 252, 460);             // backupEncryptedContact (208B)
-  // @460..464 tail padding stays 0
+  b.set(commitHash32, 0);             // beneficiaryCommitHash @0 (32B)
+  b.set(salt32, 32);                  // salt32 @32 (32B, v0.2 on-chain recovery salt)
+  dv.setUint16(64, 4, true);          // graceEpochs
+  dv.setUint16(66, 2, true);          // nudgeEpochs
+  dv.setUint16(68, 2, true);          // challengeEpochs
+  b[70] = 3;                          // notifyFlags
+  b[71] = 64;                         // primaryCipherLen
+  b[72] = 64;                         // backupCipherLen
+  // @73 padding stays 0
+  dv.setUint16(74, 1, true);          // relayerKeyEpoch = 1 (matches test wrapper)
+  b.fill(0xA5, 76, 284);              // primaryEncryptedContact (208B)
+  b.fill(0x5A, 284, 492);             // backupEncryptedContact (208B)
+  // @492..496 tail padding stays 0
   return b;
 }
 
-async function commitHashFor(principal32, heir32) {
+async function commitHashFor(principal32, heir32, salt32) {
   // Spec preimage: QKEEP-HEIR-V1-01 || principal || heir || salt (112B) -> K12 -> 32B.
-  // Contract stores it verbatim at createVault; K12 parity is gated in the extension test suite.
-  const salt = new Uint8Array(32);
-  for (let i = 0; i < 32; i++) salt[i] = 0x10 + i; // canonical salt from TESTING.md
+  // Contract stores commitHash + salt32 verbatim at createVault; K12 parity is gated in the extension test suite.
   const pre = new Uint8Array(112);
   pre.set(Buffer.from('QKEEP-HEIR-V1-01', 'ascii'), 0);
   pre.set(principal32, 16);
   pre.set(heir32, 48);
-  pre.set(salt, 80);
+  pre.set(salt32, 80);
   try {
     const { k12 } = await import('@qubic-labs/schnorrq');
     const out = await k12(pre);
@@ -180,15 +180,16 @@ async function cmdFire() {
 
   await new Promise(r => setTimeout(r, 6000)); // let it land in a tick
 
-  // tx2: QKeep.createVault
-  const commit = await commitHashFor(publicKey, heirKeys.publicKey);
+  // tx2: QKeep.createVault (v0.2: 496B input carrying random 32B salt)
+  const salt32 = new Uint8Array(randomBytes(32));
+  const commit = await commitHashFor(publicKey, heirKeys.publicKey, salt32);
   const t2 = await buildSignedTransaction({
     sourcePublicKey32: publicKey,
     destinationPublicKey32: contractDest(QKEEP_INDEX),
     amount: DEPOSIT_QU,
     tick: (await tickNow()) + 2, // inWindow requires STRICTLY FUTURE tick; W=64
     inputType: QKEEP_PROC_CREATE_VAULT,
-    inputBytes: createVaultInput(commit),
+    inputBytes: createVaultInput(commit, salt32),
   }, secretKey);
   console.log('tx2 createVault id:', await transactionId(t2));
   console.log('tx2 broadcast:', JSON.stringify(await broadcast(t2)));
