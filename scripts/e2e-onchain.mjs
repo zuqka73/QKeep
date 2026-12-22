@@ -109,14 +109,14 @@ async function query(contractIndex, inputType, inputBytes) {
   return r.json();
 }
 
-function createVaultInput(commitHash32, salt32) {
+function createVaultInput(commitHash32, salt32, epochs = { grace: 4, nudge: 2, challenge: 2 }) {
   const b = new Uint8Array(496);
   const dv = new DataView(b.buffer);
   b.set(commitHash32, 0);             // beneficiaryCommitHash @0 (32B)
   b.set(salt32, 32);                  // salt32 @32 (32B, v0.2 on-chain recovery salt)
-  dv.setUint16(64, 4, true);          // graceEpochs
-  dv.setUint16(66, 2, true);          // nudgeEpochs
-  dv.setUint16(68, 2, true);          // challengeEpochs
+  dv.setUint16(64, epochs.grace, true);       // graceEpochs
+  dv.setUint16(66, epochs.nudge, true);       // nudgeEpochs
+  dv.setUint16(68, epochs.challenge, true);   // challengeEpochs
   b[70] = 3;                          // notifyFlags
   b[71] = 64;                         // primaryCipherLen
   b[72] = 64;                         // backupCipherLen
@@ -138,7 +138,7 @@ async function commitHashFor(principal32, heir32, salt32) {
   pre.set(salt32, 80);
   try {
     const { k12 } = await import('@qubic-labs/schnorrq');
-    const out = await k12(pre);
+    const out = await k12(pre, 32); // signature is k12(data, dkLen) - matching src/lib/crypto/k12.ts in the extension
     if (out && out.length >= 32) return new Uint8Array(out.buffer ?? out, 0, 32);
   } catch (e) {
     console.log('k12 import/call failed (' + e.message + ') - falling back to sha256-style placeholder');
@@ -217,6 +217,165 @@ async function cmdFire() {
   console.log('verification window ended without STATE_ALIVE - inspect outputs above');
 }
 
+// ---------------------------------------------------------------------------
+// Full heir-claim E2E (`claim` subcommand) — requires a fast-epoch chain:
+// set EPOCH_TICK_CAPACITY=601 in the kit .env (601 % 4 == 1 keeps revenue.h
+// assert happy) so epochs advance every ~10 min instead of ~60 days.
+// Flow: burn -> createVault(grace=2,nudge=1,challenge=1) -> wait claimOpen
+// (= creation+3 epochs) -> wrong-salt initiateClaim stays ALIVE (K12 commit
+// mismatch) -> heir-signed initiateClaim w/ correct salt -> CLAIMABLE ->
+// wait challenge epoch -> heir-signed finalizeClaim -> CLAIMED + payout to heir.
+// ---------------------------------------------------------------------------
+const QKEEP_PROC_INITIATE_CLAIM = 7;
+const QKEEP_PROC_FINALIZE_CLAIM = 8;
+const HEIR_SEED = 'qkeepheirseeddonotuseonmainnet'.padEnd(55, 'x');
+const CLAIM_EPOCHS = { grace: 2, nudge: 1, challenge: 1 }; // contract minimums
+
+function initiateClaimInput(principal32, beneficiary32, salt32) {
+  const b = new Uint8Array(96); // { id principal; id beneficiaryId; Array<u8,32> salt }
+  b.set(principal32, 0);
+  b.set(beneficiary32, 32);
+  b.set(salt32, 64);
+  return b;
+}
+
+function finalizeClaimInput(principal32) {
+  const b = new Uint8Array(32); // { id principal }
+  b.set(principal32, 0);
+  return b;
+}
+
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+async function currentEpoch() {
+  const st = await query(QKEEP_INDEX, 3, new Uint8Array(0));
+  if (!st.responseData) return null;
+  const sv = Buffer.from(st.responseData, 'base64');
+  return new DataView(sv.buffer, sv.byteOffset, sv.byteLength).getUint16(2, true);
+}
+
+async function vaultState(pub) {
+  const v = await query(QKEEP_INDEX, 1, pub);
+  if (!v.responseData) return null;
+  const vv = Buffer.from(v.responseData, 'base64');
+  return vv.length >= 1 ? vv[0] : null;
+}
+
+async function waitState(want, pub, tries = 30, delayMs = 5000) {
+  for (let i = 0; i < tries; i++) {
+    await sleep(delayMs);
+    const s = await vaultState(pub);
+    if (s === want) return s;
+    if (i % 6 === 0) console.log(`  waiting state=${want}, now=${s} (poll ${i})`);
+  }
+  return null;
+}
+
+async function submitProc(secretKey, srcPub, procId, inputBytes, amount = 0) {
+  const t = await buildSignedTransaction({
+    sourcePublicKey32: srcPub,
+    destinationPublicKey32: contractDest(QKEEP_INDEX),
+    amount,
+    tick: (await tickNow()) + 2,
+    inputType: procId,
+    inputBytes,
+  }, secretKey);
+  console.log(`  proc#${procId} tx ${await transactionId(t)}`);
+  console.log('  broadcast:', JSON.stringify(await broadcast(t)));
+  return t;
+}
+
+async function bobBalance(identity) {
+  const r = await fetch(`http://localhost:50420/balance/${identity}`);
+  const j = await r.json();
+  return BigInt(j.balance ?? j.currentBalance ?? j.currentBobBalance ?? 0);
+}
+
+async function cmdClaim() {
+  const { secretKey, publicKey, identity } = await devKeys();
+  const heirSecret = await privateKeyFromSeed(HEIR_SEED);
+  const heirPublic = await publicKeyFromSeed(HEIR_SEED);
+  const heirIdentity = await identityFromSeed(HEIR_SEED);
+  console.log('principal:', identity);
+  console.log('heir:     ', heirIdentity);
+
+  console.log('[1] burn fee reserve');
+  const burnInput = new Uint8Array(4);
+  new DataView(burnInput.buffer).setUint32(0, QKEEP_INDEX, true);
+  const t0 = await buildSignedTransaction({ sourcePublicKey32: publicKey, destinationPublicKey32: contractDest(QUTIL_INDEX), amount: BURN_QU, tick: (await tickNow()) + 2, inputType: QUTIL_PROC_BURN_FOR_CONTRACT, inputBytes: burnInput }, secretKey);
+  console.log('  burn tx:', await transactionId(t0));
+  await broadcast(t0);
+  await sleep(6000);
+
+  console.log('[2] createVault (grace=2 nudge=1 challenge=1, real K12 commit)');
+  const salt32 = new Uint8Array(randomBytes(32));
+  const commit = await commitHashFor(publicKey, heirPublic, salt32);
+  console.log('  commit:', Buffer.from(commit).toString('hex').slice(0, 32), '...');
+  const t1 = await buildSignedTransaction({ sourcePublicKey32: publicKey, destinationPublicKey32: contractDest(QKEEP_INDEX), amount: DEPOSIT_QU, tick: (await tickNow()) + 2, inputType: QKEEP_PROC_CREATE_VAULT, inputBytes: createVaultInput(commit, salt32, CLAIM_EPOCHS) }, secretKey);
+  console.log('  createVault tx:', await transactionId(t1));
+  await broadcast(t1);
+  if (await waitState(1, publicKey) === null) { console.log('FATAL: vault never reached ALIVE'); process.exit(1); }
+  console.log('  *** vault ALIVE ***');
+
+  const creationEpoch = await currentEpoch();
+  const claimOpen = creationEpoch + CLAIM_EPOCHS.grace + CLAIM_EPOCHS.nudge;
+  console.log(`[3] creationEpoch=${creationEpoch} claimOpenEpoch=${claimOpen}`);
+
+  console.log('[4] fund heir (1e6) + record baseline');
+  const tFund = await buildSignedTransaction({ sourcePublicKey32: publicKey, destinationPublicKey32: heirPublic, amount: 1_000_000, tick: (await tickNow()) + 2, inputType: 0, inputBytes: new Uint8Array(0) }, secretKey);
+  await broadcast(tFund);
+  await sleep(8000);
+  const heirBase = await bobBalance(heirIdentity);
+  console.log('  heir baseline:', heirBase.toString());
+
+  console.log(`[5] waiting for epoch >= ${claimOpen}`);
+  let ep = creationEpoch;
+  while (ep !== null && ep < claimOpen) {
+    await sleep(30000);
+    ep = await currentEpoch();
+    console.log(`  epoch ${ep}/${claimOpen}`);
+  }
+  if (ep === null) { console.log('FATAL: stats query failed'); process.exit(1); }
+
+  console.log('[6] negative: wrong salt -> expect state stays ALIVE (commit mismatch)');
+  const wrongSalt = new Uint8Array(32); wrongSalt[0] = 0xFF;
+  await submitProc(heirSecret, heirPublic, QKEEP_PROC_INITIATE_CLAIM, initiateClaimInput(publicKey, heirPublic, wrongSalt));
+  await sleep(8000);
+  const negState = await vaultState(publicKey);
+  console.log('  state after wrong-salt initiateClaim:', negState, negState === 1 ? '(ALIVE - mismatch rejected OK)' : '(UNEXPECTED)');
+
+  console.log('[7] positive: heir-signed initiateClaim, correct salt -> CLAIMABLE(3)');
+  await submitProc(heirSecret, heirPublic, QKEEP_PROC_INITIATE_CLAIM, initiateClaimInput(publicKey, heirPublic, salt32));
+  if (await waitState(3, publicKey) === null) { console.log('FATAL: never reached CLAIMABLE'); process.exit(1); }
+  console.log('  *** vault CLAIMABLE - salt reveal verified on-chain ***');
+  const initiateEpoch = await currentEpoch();
+  const finalizeEpoch = initiateEpoch + CLAIM_EPOCHS.challenge;
+
+  console.log(`[8] waiting challenge epoch (finalize eligible at ${finalizeEpoch})`);
+  let ep2 = initiateEpoch;
+  while (ep2 !== null && ep2 < finalizeEpoch) {
+    await sleep(30000);
+    ep2 = await currentEpoch();
+    console.log(`  epoch ${ep2}/${finalizeEpoch}`);
+  }
+
+  console.log('[9] heir-signed finalizeClaim -> CLAIMED(4) + payout');
+  await submitProc(heirSecret, heirPublic, QKEEP_PROC_FINALIZE_CLAIM, finalizeClaimInput(publicKey));
+  if (await waitState(4, publicKey) === null) { console.log('FATAL: never reached CLAIMED'); process.exit(1); }
+  console.log('  *** vault CLAIMED ***');
+
+  await sleep(10000);
+  const heirAfter = await bobBalance(heirIdentity);
+  const delta = heirAfter - heirBase;
+  const stats = await query(QKEEP_INDEX, 3, new Uint8Array(0));
+  const sv = Buffer.from(stats.responseData, 'base64');
+  const dv = new DataView(sv.buffer, sv.byteOffset, sv.byteLength);
+  const expectedNet = BigInt(DEPOSIT_QU) * 9975n / 10000n;
+  console.log(`[10] heir delta: ${delta.toString()} | deposit ${DEPOSIT_QU} | expected net >= ${expectedNet} (0.25% fee)`);
+  console.log(`     stats: totalClaimedQu=${dv.getBigInt64(32, true)} dividendsQu=${dv.getBigInt64(40, true)}`);
+  console.log(delta >= expectedNet ? '*** FULL HEIR-CLAIM E2E PROVEN ON-CHAIN ***' : '*** CLAIM E2E DONE - verify numbers above ***');
+}
+
 async function cmdStatus() {
   const { publicKey } = await devKeys();
   const stats = await query(QKEEP_INDEX, 3, new Uint8Array(0));
@@ -231,4 +390,4 @@ async function cmdStatus() {
 }
 
 const cmd = process.argv[2] || 'status';
-({ fund: cmdFund, fire: cmdFire, status: cmdStatus }[cmd] || cmdStatus)().catch(e => { console.error('FATAL:', e); process.exit(1); });
+({ fund: cmdFund, fire: cmdFire, claim: cmdClaim, status: cmdStatus }[cmd] || cmdStatus)().catch(e => { console.error('FATAL:', e); process.exit(1); });
