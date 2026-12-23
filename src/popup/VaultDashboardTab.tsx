@@ -1027,7 +1027,7 @@ export function VaultDashboardTab({
               title={
                 isOffchain
                   ? 'Verify full chain archive & SchnorrQ signatures from scratch'
-                  : `Warning lights ${vault.nudgeCount}/3 — invoke permissionless triggerNudge once grace epoch expires`
+                  : `Warning lights ${vault.nudgeCount}/3 — invoke permissionless triggerNudge once the grace period expires`
               }
               className="flex flex-col items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/70 p-2 text-[10px] text-slate-300 hover:bg-slate-800 disabled:opacity-50"
             >

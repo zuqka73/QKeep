@@ -439,3 +439,17 @@ describe('Off-Chain Transactions, Kit Key-Wrapping (Q5) & Heir Claim / Veto Guar
     expect(cancelRes.procedureName).toBe('offchain.cancelAndWithdraw')
   })
 })
+
+describe('formatEpochsAsDuration - human-friendly epoch deltas', () => {
+  it('renders epoch deltas as days/weeks/months/years, never raw epochs', async () => {
+    const { formatEpochsAsDuration } = await import('../lib/qkeep/constants')
+    expect(formatEpochsAsDuration(0)).toBe('~1 hours') // clamped floor
+    expect(formatEpochsAsDuration(1)).toBe('~7 days') // 168h
+    expect(formatEpochsAsDuration(4)).toBe('~4 weeks') // grace default
+    expect(formatEpochsAsDuration(6)).toBe('~6 weeks') // grace+nudge (claim window)
+    expect(formatEpochsAsDuration(12)).toBe('~3 months')
+    expect(formatEpochsAsDuration(24)).toBe('~6 months')
+    expect(formatEpochsAsDuration(52)).toBe('~1.0 years') // max grace
+    expect(formatEpochsAsDuration(-3)).toBe('~1 hours') // negative clamps
+  })
+})

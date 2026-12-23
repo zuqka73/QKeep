@@ -42,6 +42,22 @@ export const QKEEP_OC_MAGIC = 0x52504b51 // "QKPR"
 // Approx Qubic epoch duration (~7 days = 168 hours) for countdown display
 export const HOURS_PER_EPOCH = 168
 
+/**
+ * Human-friendly duration for epoch deltas — users think in days/months,
+ * not epochs. Keeps the epoch number as secondary detail in messages.
+ */
+export function formatEpochsAsDuration(epochs: number): string {
+  const hours = Math.max(0, epochs) * HOURS_PER_EPOCH
+  if (hours < 48) return `~${Math.max(1, Math.round(hours))} hours`
+  const days = hours / 24
+  if (days < 14) return `~${Math.round(days)} days`
+  const weeks = days / 7
+  if (weeks < 8) return `~${Math.round(weeks)} weeks`
+  const months = days / 30
+  if (months < 12) return `~${Math.round(months)} months`
+  return `~${(days / 365).toFixed(1)} years`
+}
+
 // Vault lifecycle states (QKeep.h lines 43-48)
 export const VaultState = {
   EMPTY: 0,

@@ -18,6 +18,7 @@ import {
   encodeOffchainClaimInitiateAnchor,
   tryDecodeOffchainAnchor,
 } from '../lib/qkeep/offchain-anchor'
+import { OffchainAnchorOpcode } from '../lib/qkeep/offchain-types'
 import { reconcileOffchainVaultState } from '../lib/qkeep/offchain-state'
 import {
   type ProcessedTickInterval,
@@ -48,7 +49,7 @@ function latestArtifact(): {
 describe.skipIf(!ENABLED)('Claim-window simulation on real chain anchor', () => {
   it('drives ALIVE -> NUDGING -> CLAIMABLE -> finalize-eligible with a simulated clock', async () => {
     const art = latestArtifact()
-    expect(art, 'no heir-E2E artifact found — run QKEEP_LIVE_HEIR=1 first').not.toBeNull()
+    if (!art) throw new Error('no heir-E2E artifact found — run QKEEP_LIVE_HEIR=1 first')
     const vault = await deriveAccountFromSeedInput(art.vaultSeed)
     expect(vault.identity).toBe(art.vaultIdentity)
 
@@ -61,11 +62,13 @@ describe.skipIf(!ENABLED)('Claim-window simulation on real chain anchor', () => 
         tx.moneyFlew === true &&
         Buffer.from(tx.inputBytes.subarray(0, 4)).toString() === 'QKP1',
     )
-    expect(anchorTx, 'no QKP1 anchor found on chain for the artifact vault').toBeTruthy()
+    if (!anchorTx) throw new Error('no QKP1 anchor found on chain for the artifact vault')
 
     const decoded = tryDecodeOffchainAnchor(anchorTx.inputBytes)
-    expect(decoded).not.toBeNull()
-    const anchor = decoded!
+    if (!decoded || decoded.opcode !== OffchainAnchorOpcode.HEARTBEAT) {
+      throw new Error('chain anchor is not a HEARTBEAT opcode')
+    }
+    const anchor = decoded
     // The real on-chain anchor must carry the artifact's commitment + timers
     expect(Buffer.from(anchor.beneficiaryCommitHash32).toString('hex').toUpperCase()).toBe(
       art.commitHashHex,
