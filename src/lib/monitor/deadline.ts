@@ -1,5 +1,8 @@
 import { type DecodedVaultView } from '../qkeep/codec'
 import { HOURS_PER_EPOCH, VAULT_STATE_LABELS, VaultState } from '../qkeep/constants'
+import { type VaultView } from '../qkeep/offchain-types'
+
+export type DeadlineVaultInput = DecodedVaultView | VaultView
 
 export type BadgeUrgency = 'inactive' | 'healthy' | 'warning' | 'critical'
 
@@ -26,7 +29,7 @@ export interface DeadlineEvaluation {
 }
 
 export interface EvaluateDeadlineParams {
-  vault: DecodedVaultView | null
+  vault: DeadlineVaultInput | null
   currentEpoch: number
   /**
    * Optional explicit remaining hours override (e.g. from fine-grained intra-epoch tick progress
