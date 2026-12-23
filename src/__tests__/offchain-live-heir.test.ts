@@ -223,7 +223,7 @@ describe.skipIf(!LIVE_HEIR_ENABLED)(
         if (report.commitMatchesActive) break
         await sleep(6000)
       }
-      expect(report, 'vault view never indexed the creation anchor').not.toBeNull()
+      if (!report) throw new Error('vault view never indexed the creation anchor')
       console.log(
         'DEBUG-REPORT',
         JSON.stringify(

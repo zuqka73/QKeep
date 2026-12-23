@@ -26,7 +26,7 @@ import {
   withUnlockedSeedOrSession,
 } from '../keystore/vault-keystore'
 import { type QKeepNetworkSettings, type QKeepRpcClient } from '../rpc/client'
-import { VaultState } from './constants'
+import { VaultState, formatEpochsAsDuration } from './constants'
 import {
   computeKitCheckTag4,
   encodeOffchainClaimFinalizeAnchor,
@@ -474,7 +474,7 @@ export async function verifyOffchainKitAgainstChain(params: {
     blockingReason = 'Principal cancelled / deactivated this vault on-chain.'
   } else if (!commitMatchesActive) {
     blockingReason = commitMatchesPending
-      ? `Pending beneficiary rotation has not activated yet (activates at epoch ${vault.pendingBeneficiaryActivationEpoch}).`
+      ? `Pending beneficiary rotation has not activated yet (activates in ${formatEpochsAsDuration(vault.pendingBeneficiaryActivationEpoch - snap.currentEpoch)}, epoch ${vault.pendingBeneficiaryActivationEpoch}).`
       : 'QK_ERR_COMMIT_MISMATCH: Kit commitment does not match the active on-chain commitment.'
   } else if (vault.state === VaultState.CLAIMABLE) {
     if (
@@ -483,7 +483,7 @@ export async function verifyOffchainKitAgainstChain(params: {
     ) {
       blockingReason = 'Active claim on-chain is bound to a different beneficiary address.'
     } else if (snap.currentEpoch < vault.claimFinalizeEpoch) {
-      blockingReason = `Challenge / veto window open until epoch ${vault.claimFinalizeEpoch}.`
+      blockingReason = `Challenge / veto window open for ${formatEpochsAsDuration(vault.claimFinalizeEpoch - snap.currentEpoch)} more (until epoch ${vault.claimFinalizeEpoch}).`
     } else if (snap.walletBalanceQu <= 0n) {
       blockingReason = 'Vault balance is 0 Qu — nothing to sweep.'
     } else {
@@ -491,7 +491,7 @@ export async function verifyOffchainKitAgainstChain(params: {
     }
   } else if (vault.state === VaultState.ALIVE || vault.state === VaultState.NUDGING) {
     if (snap.currentEpoch < vault.claimOpenEpoch) {
-      blockingReason = `QK_ERR_TOO_EARLY: Vault is active; claim opens at epoch ${vault.claimOpenEpoch}.`
+      blockingReason = `QK_ERR_TOO_EARLY: Vault is active; claim opens in ${formatEpochsAsDuration(vault.claimOpenEpoch - snap.currentEpoch)} (epoch ${vault.claimOpenEpoch}).`
     } else {
       canInitiateClaim = true
     }
@@ -542,7 +542,7 @@ export async function submitOffchainInitiateClaimTx(params: {
   }
   if (snap.currentEpoch < vault.claimOpenEpoch) {
     throw new Error(
-      `QK_ERR_TOO_EARLY: Claim window does not open until epoch ${vault.claimOpenEpoch} (current epoch ${snap.currentEpoch}).`,
+      `QK_ERR_TOO_EARLY: Claim window does not open for ${formatEpochsAsDuration(vault.claimOpenEpoch - snap.currentEpoch)} more (epoch ${vault.claimOpenEpoch}; current epoch ${snap.currentEpoch}).`,
     )
   }
 
@@ -649,7 +649,7 @@ export async function submitOffchainFinalizeClaimTx(params: {
   }
   if (snap.currentEpoch < vault.claimFinalizeEpoch) {
     throw new Error(
-      `QK_ERR_TOO_EARLY: Challenge window remains open until epoch ${vault.claimFinalizeEpoch} (current epoch ${snap.currentEpoch}).`,
+      `QK_ERR_TOO_EARLY: Challenge window remains open for ${formatEpochsAsDuration(vault.claimFinalizeEpoch - snap.currentEpoch)} more (epoch ${vault.claimFinalizeEpoch}; current epoch ${snap.currentEpoch}).`,
     )
   }
   if (snap.walletBalanceQu <= 0n) {
