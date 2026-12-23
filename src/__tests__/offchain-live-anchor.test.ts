@@ -6,7 +6,9 @@
 //   broadcast via REST v1 -> poll Query V1 archive -> assert byte-identical
 //   payload round-trip + balance untouched (feeless).
 //
-// Test vault funded by Sazan 2026-12-23 with 1,000,000 QU (throwaway key).
+// Test vault funded by Sazan 2026-12-23 with 1,000,000 base units (throwaway
+// key). NOTE: the whole Qubic stack (wire/API/explorer) uses raw base units
+// labeled "QUBIC" - no 1e8 QU normalization anywhere.
 import { describe, expect, it } from 'vitest'
 import { buildAndSignQubicTransaction, deriveAccountFromSeedInput } from '../lib/crypto/qubic-keys'
 import { computeKitCheckTag4, encodeOffchainHeartbeatAnchor } from '../lib/qkeep/offchain-anchor'
