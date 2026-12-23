@@ -11,6 +11,7 @@
 // creation (a same-nonce heartbeat on a live vault extends grace only), and
 // heartbeat anchors with a mismatched nonce are ignored (mirrors QKeep.h).
 import { randomFillSync } from 'node:crypto'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { buildAndSignQubicTransaction, deriveAccountFromSeedInput } from '../lib/crypto/qubic-keys'
 import { computeHeirCommitHash, generateRandomSalt32 } from '../lib/crypto/k12'
@@ -171,6 +172,31 @@ describe.skipIf(!LIVE_HEIR_ENABLED)(
       })
       const kitJson = JSON.stringify(kit)
       expect(confirmationCode).toMatch(/^[0-9A-F]{6}$/)
+
+      // 4b. PERSIST the seed + kit (lesson learned: unpersisted run seeds
+      // strand the vault funds — the claim E2E needs these weeks later).
+      const artifactPath = `test-artifacts/heir-e2e-${new Date().toISOString().replace(/[:.]/g, '-')}.json`
+      mkdirSync('test-artifacts', { recursive: true })
+      writeFileSync(
+        artifactPath,
+        JSON.stringify(
+          {
+            createdAt: new Date().toISOString(),
+            vaultSeed,
+            vaultIdentity: vault.identity,
+            heirSeed,
+            heirIdentity: heir.identity,
+            commitHashHex: Buffer.from(commitHash32).toString('hex').toUpperCase(),
+            saltHex: Buffer.from(salt32).toString('hex').toUpperCase(),
+            kitCheckTagHex: Buffer.from(kitCheckTag4).toString('hex').toUpperCase(),
+            confirmationCode,
+            kit: JSON.parse(kitJson),
+          },
+          null,
+          2,
+        ),
+      )
+      console.log('ARTIFACT', artifactPath)
 
       // 5. Kit JSON round-trip: K12 commitment recomputes from parsed kit
       const parsed = parseAndVerifyHeirRecoveryKit(kitJson)

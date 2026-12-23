@@ -5,3 +5,6 @@ ref/
 *.zip
 *.log
 .DS_Store
+
+# Live E2E test artifacts (seeds + kits, throwaway keys)
+test-artifacts/
