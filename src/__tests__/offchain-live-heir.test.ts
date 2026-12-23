@@ -68,17 +68,17 @@ describe.skipIf(!LIVE_HEIR_ENABLED)(
       const commitHash32 = computeHeirCommitHash(vault.publicKey32, heir.publicKey32, salt32)
       const kitCheckTag4 = computeKitCheckTag4(commitHash32, salt32)
 
-      // 2b. Fund the fresh vault (100,000 Qu = 0.001 QU — all amounts on the
-      //     wire/archive/balance APIs are raw base units; 1 QU = 1e8 Qu).
-      //     Live finding: a 0-QU tx from a zero-balance identity broadcasts
-      //     fine but is never included — fund before anchoring.
+      // 2b. Fund the fresh vault with 100 base units (Sazan: "use lower
+      //     amounts when checking"). Inclusion requires balance > 0 — a
+      //     zero-balance identity's 0-QU tx never gets included, even with
+      //     history (verified 2026-12-23). All API amounts are raw base units.
       const fundSigned = await (async () => {
         for (let attempt = 0; attempt < 5; attempt++) {
           const snap = await rpc.getTickSnapshot()
           const tx = await buildAndSignQubicTransaction({
             seedInput: FUNDED_VAULT_SEED,
             destinationPublicKey32: vault.publicKey32,
-            amount: 100_000n,
+            amount: 100n,
             tick: snap.tick + 30,
             inputType: 0,
             inputBytes: new Uint8Array(0),
@@ -111,10 +111,10 @@ describe.skipIf(!LIVE_HEIR_ENABLED)(
         'UNIT-PROBE',
         JSON.stringify({
           balanceQuField: String(balProbe.balanceQu),
-          expectedBaseUnits: '100000',
+          expectedBaseUnits: '100',
         }),
       )
-      expect(balProbe.balanceQu).toBeGreaterThanOrEqual(100_000n)
+      expect(balProbe.balanceQu).toBeGreaterThanOrEqual(100n)
 
       // 3. Create the vault on mainnet: first anchor carries the commitment.
       //    The tick-info source can lag the live chain, so retry with a fresh
