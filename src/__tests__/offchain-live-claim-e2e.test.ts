@@ -50,7 +50,26 @@ describe.skipIf(!ENABLED)('Live mainnet: real-money claim lifecycle', () => {
     expect(heir.identity).toBe(art.heirIdentity) // heir seed from the kit-derived flow
 
     const rpc = new QKeepRpcClient(MAINNET_OFFCHAIN_PRESET)
-    const snap = await rpc.getTickSnapshot()
+
+    // Broadcast helper: fetches a FRESH tick snapshot, signs with it, and
+    // re-signs (not merely re-broadcasts) on tick-lag rejection. Re-broadcasting
+    // the same stale-tick tx fails forever once the chain head passes it.
+    const broadcastFresh = async (
+      build: (tick: number, epoch: number) => Promise<{ signedTx: Uint8Array }>,
+    ) => {
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const fs = await rpc.getTickSnapshot()
+        const signed = await build(fs.tick + 30, fs.epoch)
+        try {
+          await rpc.broadcastTransaction(signed.signedTx)
+          return
+        } catch (e) {
+          if (!/greater than max tick/.test(String(e)) || attempt === 5) throw e
+          await sleep(2500)
+        }
+      }
+    }
+
 
     // 0. Self-fund: top the target vault up with 100 units from the float
     //    vault when empty (keeps the lifecycle rerunnable forever).
@@ -79,25 +98,6 @@ describe.skipIf(!ENABLED)('Live mainnet: real-money claim lifecycle', () => {
     const heirBefore = await rpc.getBalance(art.heirIdentity)
     console.log('CLAIM-E2E vaultBefore=', balBefore.balanceQu.toString(), 'heirBefore=', heirBefore.balanceQu.toString())
     expect(balBefore.balanceQu).toBeGreaterThan(0n) // includable (balance > 0 rule)
-
-    // Broadcast helper: fetches a FRESH tick snapshot, signs with it, and
-    // re-signs (not merely re-broadcasts) on tick-lag rejection. Re-broadcasting
-    // the same stale-tick tx fails forever once the chain head passes it.
-    const broadcastFresh = async (
-      build: (tick: number, epoch: number) => Promise<{ signedTx: Uint8Array }>,
-    ) => {
-      for (let attempt = 0; attempt < 6; attempt++) {
-        const fs = await rpc.getTickSnapshot()
-        const signed = await build(fs.tick + 30, fs.epoch)
-        try {
-          await rpc.broadcastTransaction(signed.signedTx)
-          return
-        } catch (e) {
-          if (!/greater than max tick/.test(String(e)) || attempt === 5) throw e
-          await sleep(2500)
-        }
-      }
-    }
 
     // 1. Real CLAIM_INITIATE anchor — vault-signed self-transfer, heir pk + salt revealed
     await broadcastFresh((tick, epoch) => {
