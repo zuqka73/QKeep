@@ -70,7 +70,20 @@ function makeShieldIconPng(size) {
   ])
 }
 
+// Precision Amber brand set (Dec 23): copy the committed master icons when present;
+// fall back to the procedural placeholder so fresh clones / CI still build.
+import { copyFileSync, existsSync } from 'node:fs'
+
+const BRAND_DIR = 'brand/precision-amber/manifest-icons'
 mkdirSync('public/icons', { recursive: true })
+let mode = 'placeholder'
 for (const size of [16, 32, 48, 128]) {
-  writeFileSync(`public/icons/icon-${size}.png`, makeShieldIconPng(size))
+  const src = `${BRAND_DIR}/icon-${size}.png`
+  if (existsSync(src)) {
+    copyFileSync(src, `public/icons/icon-${size}.png`)
+    mode = 'brand'
+  } else {
+    writeFileSync(`public/icons/icon-${size}.png`, makeShieldIconPng(size))
+  }
 }
+console.log(`gen-icons: ${mode} icon set -> public/icons/`)
