@@ -1,4 +1,5 @@
 import { HOURS_PER_EPOCH, MIN_VAULT_DEPOSIT_QU } from './constants'
+import { type QKeepVaultMode } from './offchain-types'
 
 export type SetupStepId = 'password' | 'fund' | 'lock' | 'kit' | 'done'
 export type SetupStepStatus = 'done' | 'current' | 'pending'
@@ -12,6 +13,7 @@ export interface SetupChecklistStep {
 }
 
 export interface SetupChecklistInput {
+  mode?: QKeepVaultMode
   hasKeystore: boolean
   walletBalanceQu: bigint | null
   hasActiveVault: boolean
@@ -31,10 +33,12 @@ export interface SetupChecklistState {
  * and collapsing to a "Setup complete" summary once the on-chain vault is active.
  */
 export function computeSetupChecklistState(input: SetupChecklistInput): SetupChecklistState {
+  const isOffchain = input.mode === 'offchain'
   const passwordDone = input.hasKeystore
-  const fundedDone =
-    input.hasActiveVault ||
-    (input.walletBalanceQu !== null && input.walletBalanceQu >= MIN_VAULT_DEPOSIT_QU)
+  const fundedDone = isOffchain
+    ? input.hasActiveVault || (input.walletBalanceQu !== null && input.walletBalanceQu > 0n)
+    : input.hasActiveVault ||
+      (input.walletBalanceQu !== null && input.walletBalanceQu >= MIN_VAULT_DEPOSIT_QU)
   const lockDone = input.hasActiveVault
   const kitDone = input.kitDownloadedAndConfirmed || input.hasActiveVault
   const allDone = input.hasActiveVault
@@ -48,18 +52,26 @@ export function computeSetupChecklistState(input: SetupChecklistInput): SetupChe
     },
     {
       id: 'fund',
-      title: 'Fund your vault',
+      title: isOffchain ? 'Fund your vault (any Qu)' : 'Fund your vault',
       subtitle: fundedDone
-        ? 'Wallet has enough Qu for vault creation'
-        : 'Send at least 100,000,000 Qu to your address',
+        ? isOffchain
+          ? 'Vault address holds Qu (or anchored first)'
+          : 'Wallet has enough Qu for vault creation'
+        : isOffchain
+          ? 'Send any Qu amount now or anchor first with 0 Qu'
+          : 'Send at least 100,000,000 Qu to your address',
       done: fundedDone,
     },
     {
       id: 'lock',
-      title: 'Lock your deposit',
+      title: isOffchain ? 'Anchor vault on-chain' : 'Lock your deposit',
       subtitle: lockDone
-        ? 'Vault created on-chain'
-        : 'Choose heir, set timers, and create your vault',
+        ? isOffchain
+          ? 'Commitment anchored on Qubic chain (0 Qu)'
+          : 'Vault created on-chain'
+        : isOffchain
+          ? 'Choose heir, set timers, and send 0-Qu anchor heartbeat'
+          : 'Choose heir, set timers, and create your vault',
       done: lockDone,
     },
     {

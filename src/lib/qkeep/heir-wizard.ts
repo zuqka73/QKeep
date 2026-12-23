@@ -5,7 +5,11 @@ import {
   isValidQubicAddress,
 } from '../crypto/qubic-keys'
 import { extensionStorage, type KeyValueStorage } from '../keystore/storage'
-import { buildHeirRecoveryKit, type HeirRecoveryKitV1 } from './recovery-kit'
+import {
+  buildHeirRecoveryKit,
+  type HeirRecoveryKitV1,
+  type OffchainKitClaimMaterialV1,
+} from './recovery-kit'
 
 export type HeirWizardMode = 'generate' | 'paste-seed' | 'paste-address'
 
@@ -24,6 +28,7 @@ export interface BuiltHeirWizardKit {
   kit: HeirRecoveryKitV1
   commitHash32: Uint8Array
   salt32: Uint8Array
+  kitCheckTag4?: Uint8Array
   confirmationCode: string
   beneficiaryIdentity: string
   mode: HeirWizardMode
@@ -38,6 +43,8 @@ export interface LocalVaultUxMeta {
   lastHeirAddress?: string
   heirKitConfirmedAt?: string
   lastKitConfirmationCode?: string
+  lastKitCheckTagHex?: string
+  hasKitPassphrase?: boolean
 }
 
 const HEIR_SEED_55_REGEX = /^[a-z]{55}$/
@@ -107,6 +114,7 @@ export function validatePastedHeirAddress(
  */
 export function buildKitForHeirSelection(params: {
   mode: HeirWizardMode
+  vaultMode?: 'contract' | 'offchain'
   contractIndex: number
   networkLabel: string
   principalIdentity: string
@@ -116,6 +124,7 @@ export function buildKitForHeirSelection(params: {
   nudgeEpochs: number
   challengeEpochs: number
   salt32?: Uint8Array
+  offchainClaim?: OffchainKitClaimMaterialV1
 }): BuiltHeirWizardKit {
   const addrCheck = validatePastedHeirAddress(params.beneficiaryIdentity, params.principalIdentity)
   if (!addrCheck.valid) {
@@ -126,6 +135,7 @@ export function buildKitForHeirSelection(params: {
   const includeSeed = params.mode !== 'paste-address' ? params.heirSeed?.trim() : undefined
 
   const built = buildHeirRecoveryKit({
+    ...(params.vaultMode ? { vaultMode: params.vaultMode } : {}),
     contractIndex: params.contractIndex,
     networkLabel: params.networkLabel,
     principalIdentity: params.principalIdentity,
@@ -135,6 +145,7 @@ export function buildKitForHeirSelection(params: {
     nudgeEpochs: params.nudgeEpochs,
     challengeEpochs: params.challengeEpochs,
     ...(includeSeed ? { heirSeed: includeSeed } : {}),
+    ...(params.offchainClaim ? { offchainClaim: params.offchainClaim } : {}),
   })
 
   return {

@@ -15,9 +15,32 @@ const HEIR_SEED_55_REGEX = /^[a-z]{55}$/
  *  - `heirSeed`: optional 55-char lowercase Qubic seed (PLAINTEXT v1 — the kit file IS the heir account).
  *  - `source`: optional provenance marker (e.g. `'chain-redownload'` when rebuilt from chain salt).
  */
+export type OffchainKitWrapMode = 'kit-aes-gcm' | 'passphrase-argon2id'
+
+export interface OffchainKitClaimMaterialV1 {
+  version: 1
+  wrapMode: OffchainKitWrapMode
+  /** Present when `wrapMode === 'kit-aes-gcm'`: 64-hex random 256-bit AES key (kept strictly off-chain). */
+  wrapKeyHex?: string
+  /** Present when `wrapMode === 'passphrase-argon2id'`: Argon2id KDF parameters + 32B salt. */
+  argon2Params?: {
+    memoryKiB: number
+    timeCost: number
+    parallelism: number
+  }
+  kdfSaltB64?: string
+  /** 12-byte AES-256-GCM IV (Base64). */
+  ivB64: string
+  /** AES-256-GCM ciphertext + 16B tag over UTF-8 JSON `{ seed, seedKind }`, with `AAD = commitHash32`. */
+  cipherB64: string
+  /** 8-hex-char (`4B`) `computeKitCheckTag4(commitHash32, salt32)` for fast chain-match display. */
+  kitCheckTagHex: string
+}
+
 export interface HeirRecoveryKitV1 {
   schema: 'qkeep-heir-recovery-kit-v1'
   domainTag: typeof QKEEP_HEIR_DOMAIN_TAG
+  vaultMode?: 'contract' | 'offchain'
   contractIndex: number
   networkLabel: string
   principalIdentity: string
@@ -29,10 +52,12 @@ export interface HeirRecoveryKitV1 {
   challengeEpochs: number
   createdAt: string
   heirSeed?: string
-  source?: 'chain-redownload'
+  source?: 'chain-redownload' | 'local-regenerate'
+  offchainClaim?: OffchainKitClaimMaterialV1
 }
 
 export interface BuildRecoveryKitParams {
+  vaultMode?: 'contract' | 'offchain'
   contractIndex: number
   networkLabel: string
   principalIdentity: string
@@ -42,6 +67,8 @@ export interface BuildRecoveryKitParams {
   nudgeEpochs: number
   challengeEpochs: number
   heirSeed?: string
+  source?: 'chain-redownload' | 'local-regenerate'
+  offchainClaim?: OffchainKitClaimMaterialV1
 }
 
 export interface RebuildKitFromChainParams {
@@ -79,6 +106,7 @@ export function buildHeirRecoveryKit(params: BuildRecoveryKitParams): {
   const kit: HeirRecoveryKitV1 = {
     schema: 'qkeep-heir-recovery-kit-v1',
     domainTag: QKEEP_HEIR_DOMAIN_TAG,
+    ...(params.vaultMode ? { vaultMode: params.vaultMode } : {}),
     contractIndex: params.contractIndex,
     networkLabel: params.networkLabel,
     principalIdentity: params.principalIdentity.trim(),
@@ -90,6 +118,8 @@ export function buildHeirRecoveryKit(params: BuildRecoveryKitParams): {
     challengeEpochs: params.challengeEpochs,
     createdAt: new Date().toISOString(),
     ...(normalizedHeirSeed ? { heirSeed: normalizedHeirSeed } : {}),
+    ...(params.source ? { source: params.source } : {}),
+    ...(params.offchainClaim ? { offchainClaim: params.offchainClaim } : {}),
   }
 
   // Last 6 hex chars of commitment hash serve as the human-verifiable download confirmation code
@@ -154,6 +184,70 @@ export function rebuildKitFromChainCommitment(params: RebuildKitFromChainParams)
   }
 }
 
+function parseOptionalOffchainClaim(raw: unknown): OffchainKitClaimMaterialV1 | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (typeof raw !== 'object') {
+    throw new Error('Malformed offchainClaim object in Heir Recovery Kit')
+  }
+  const c = raw as Partial<OffchainKitClaimMaterialV1>
+  if (c.version !== 1) {
+    throw new Error(`Unsupported offchainClaim version: ${String(c.version)}`)
+  }
+  if (c.wrapMode !== 'kit-aes-gcm' && c.wrapMode !== 'passphrase-argon2id') {
+    throw new Error(`Invalid offchainClaim wrapMode: ${String(c.wrapMode)}`)
+  }
+  if (
+    typeof c.ivB64 !== 'string' ||
+    !c.ivB64.trim() ||
+    typeof c.cipherB64 !== 'string' ||
+    !c.cipherB64.trim() ||
+    typeof c.kitCheckTagHex !== 'string' ||
+    !/^[0-9a-fA-F]{8}$/.test(c.kitCheckTagHex.trim())
+  ) {
+    throw new Error('offchainClaim is missing valid ivB64, cipherB64, or 8-hex kitCheckTagHex')
+  }
+
+  if (c.wrapMode === 'kit-aes-gcm') {
+    const cleanKey = (c.wrapKeyHex ?? '').trim().replace(/^0x/i, '')
+    if (!/^[0-9a-fA-F]{64}$/.test(cleanKey)) {
+      throw new Error('offchainClaim (kit-aes-gcm) requires a 64-hex-char wrapKeyHex')
+    }
+    return {
+      version: 1,
+      wrapMode: 'kit-aes-gcm',
+      wrapKeyHex: cleanKey.toLowerCase(),
+      ivB64: c.ivB64.trim(),
+      cipherB64: c.cipherB64.trim(),
+      kitCheckTagHex: c.kitCheckTagHex.trim().toUpperCase(),
+    }
+  }
+
+  if (
+    typeof c.kdfSaltB64 !== 'string' ||
+    !c.kdfSaltB64.trim() ||
+    !c.argon2Params ||
+    typeof c.argon2Params.memoryKiB !== 'number' ||
+    typeof c.argon2Params.timeCost !== 'number' ||
+    typeof c.argon2Params.parallelism !== 'number'
+  ) {
+    throw new Error('offchainClaim (passphrase-argon2id) is missing kdfSaltB64 or argon2Params')
+  }
+
+  return {
+    version: 1,
+    wrapMode: 'passphrase-argon2id',
+    kdfSaltB64: c.kdfSaltB64.trim(),
+    argon2Params: {
+      memoryKiB: c.argon2Params.memoryKiB,
+      timeCost: c.argon2Params.timeCost,
+      parallelism: c.argon2Params.parallelism,
+    },
+    ivB64: c.ivB64.trim(),
+    cipherB64: c.cipherB64.trim(),
+    kitCheckTagHex: c.kitCheckTagHex.trim().toUpperCase(),
+  }
+}
+
 export function parseAndVerifyHeirRecoveryKit(jsonText: string): {
   kit: HeirRecoveryKitV1
   principalPublicKey32: Uint8Array
@@ -210,12 +304,21 @@ export function parseAndVerifyHeirRecoveryKit(jsonText: string): {
     typeof candidate.heirSeed === 'string' && candidate.heirSeed.trim().length > 0
       ? normalizeOptionalHeirSeed(candidate.heirSeed)
       : undefined
-  const source = candidate.source === 'chain-redownload' ? 'chain-redownload' : undefined
+  const source =
+    candidate.source === 'chain-redownload' || candidate.source === 'local-regenerate'
+      ? candidate.source
+      : undefined
+  const vaultMode =
+    candidate.vaultMode === 'contract' || candidate.vaultMode === 'offchain'
+      ? candidate.vaultMode
+      : undefined
+  const offchainClaim = parseOptionalOffchainClaim(candidate.offchainClaim)
 
   return {
     kit: {
       schema: 'qkeep-heir-recovery-kit-v1',
       domainTag: QKEEP_HEIR_DOMAIN_TAG,
+      ...(vaultMode ? { vaultMode } : {}),
       contractIndex: Number(candidate.contractIndex ?? 30),
       networkLabel: String(candidate.networkLabel ?? 'Unknown'),
       principalIdentity: candidate.principalIdentity.trim(),
@@ -228,6 +331,7 @@ export function parseAndVerifyHeirRecoveryKit(jsonText: string): {
       createdAt: String(candidate.createdAt ?? ''),
       ...(normalizedHeirSeed ? { heirSeed: normalizedHeirSeed } : {}),
       ...(source ? { source } : {}),
+      ...(offchainClaim ? { offchainClaim } : {}),
     },
     principalPublicKey32,
     beneficiaryPublicKey32,
