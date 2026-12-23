@@ -5,19 +5,26 @@ import {
   CheckCircle2,
   Circle,
   Download,
+  ExternalLink,
   HeartPulse,
   Lock,
   Plane,
   Plus,
   RefreshCw,
   ShieldAlert,
+  ShieldCheck,
   UserCheck,
   XCircle,
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { unlockAndCacheSessionSeed } from '../lib/keystore/vault-keystore'
+import { isValidQubicAddress } from '../lib/crypto/qubic-keys'
+import { hexToBytes } from '../lib/encoding'
+import {
+  unlockAndCacheSessionSeed,
+  withUnlockedSeedOrSession,
+} from '../lib/keystore/vault-keystore'
 import { evaluateVaultDeadline } from '../lib/monitor/deadline'
-import { type DecodedProtocolStats, type DecodedVaultView } from '../lib/qkeep/codec'
+import { type DecodedProtocolStats } from '../lib/qkeep/codec'
 import {
   DEFAULT_CHALLENGE_EPOCHS,
   DEFAULT_GRACE_EPOCHS,
@@ -32,6 +39,20 @@ import {
   saveLocalVaultUxMeta,
   type BuiltHeirWizardKit,
 } from '../lib/qkeep/heir-wizard'
+import { computeKitCheckTag4 } from '../lib/qkeep/offchain-anchor'
+import {
+  buildOffchainClaimMaterial,
+  rebuildOffchainKitFromLocalRecovery,
+  saveEncryptedLocalKitRecovery,
+} from '../lib/qkeep/offchain-heir'
+import { computeIntraEpochRemainingHours } from '../lib/qkeep/offchain-state'
+import {
+  submitOffchainCancelWithdrawTx,
+  submitOffchainExtendGraceTx,
+  submitOffchainHeartbeatTx,
+  submitOffchainUpdateBeneficiaryTx,
+} from '../lib/qkeep/offchain-transactions'
+import { type VaultView } from '../lib/qkeep/offchain-types'
 import { rebuildKitFromChainCommitment } from '../lib/qkeep/recovery-kit'
 import {
   computeSetupChecklistState,
@@ -47,7 +68,11 @@ import {
   submitTriggerNudgeTx,
   submitUpdateBeneficiaryTx,
 } from '../lib/qkeep/transactions'
-import { QKeepRpcClient, type QKeepNetworkSettings } from '../lib/rpc/client'
+import {
+  QKeepRpcClient,
+  resolveVaultMode,
+  type QKeepNetworkSettings,
+} from '../lib/rpc/client'
 import { FundWizard } from './FundWizard'
 import { downloadJsonFile, HeirWizard } from './HeirWizard'
 
@@ -56,7 +81,8 @@ interface VaultDashboardTabProps {
   walletBalanceQu: bigint | null
   currentEpoch: number
   currentTick: number
-  vault: DecodedVaultView | null
+  currentEpochInitialTick?: number
+  vault: VaultView | null
   protocolStats: DecodedProtocolStats | null
   settings: QKeepNetworkSettings
   sessionPassphrase: string
@@ -64,7 +90,7 @@ interface VaultDashboardTabProps {
   onSessionPassphrase: (pass: string) => void
   onSessionUnlocked: (unlocked: boolean) => void
   onWalletBalanceUpdated: (balanceQu: bigint) => void
-  onRefresh: () => Promise<void>
+  onRefresh: (forceFullRescan?: boolean) => Promise<void>
 }
 
 type ActiveManageDrawer = 'none' | 'deposit' | 'vacation' | 'rotate-heir' | 'cancel'
@@ -74,6 +100,7 @@ export function VaultDashboardTab({
   walletBalanceQu,
   currentEpoch,
   currentTick,
+  currentEpochInitialTick,
   vault,
   protocolStats,
   settings,
@@ -92,12 +119,11 @@ export function VaultDashboardTab({
   const [error, setError] = useState<string | null>(null)
   const [drawer, setDrawer] = useState<ActiveManageDrawer>('none')
 
-  // First-run checklist focus ('fund' vs 'lock')
   const [focusedSetupPanel, setFocusedSetupPanel] = useState<'auto' | 'fund' | 'lock'>('auto')
 
-  // Local non-secret UX metadata (last heir public address for chain re-download)
   const [savedHeirAddress, setSavedHeirAddress] = useState('')
   const [redownloadHeirAddress, setRedownloadHeirAddress] = useState('')
+  const [redownloadKitPassphrase, setRedownloadKitPassphrase] = useState('')
 
   // Create vault form state
   const [depositInputQu, setDepositInputQu] = useState('1000000000')
@@ -118,9 +144,12 @@ export function VaultDashboardTab({
   const [vacationEpochs, setVacationEpochs] = useState(4)
   const [rotateKit, setRotateKit] = useState<BuiltHeirWizardKit | null>(null)
   const [rotateConfirmCode, setRotateConfirmCode] = useState('')
+  const [sweepDestAddress, setSweepDestAddress] = useState('')
 
   const effectivePassphrase = sessionPassphrase || passphraseInput
   const rpc = useMemo(() => new QKeepRpcClient(settings), [settings])
+  const vaultMode = resolveVaultMode(settings)
+  const isOffchain = vaultMode === 'offchain'
 
   useEffect(() => {
     let active = true
@@ -148,12 +177,13 @@ export function VaultDashboardTab({
   const checklist = useMemo(
     () =>
       computeSetupChecklistState({
+        mode: vaultMode,
         hasKeystore: true,
         walletBalanceQu,
         hasActiveVault,
         kitDownloadedAndConfirmed,
       }),
-    [walletBalanceQu, hasActiveVault, kitDownloadedAndConfirmed],
+    [vaultMode, walletBalanceQu, hasActiveVault, kitDownloadedAndConfirmed],
   )
 
   const activeSetupPanel: 'fund' | 'lock' =
@@ -163,16 +193,26 @@ export function VaultDashboardTab({
         : 'lock'
       : focusedSetupPanel
 
+  const remainingHoursOverride = useMemo(() => {
+    if (!isOffchain || !vault?.found || vault.state !== VaultState.ALIVE) return undefined
+    return computeIntraEpochRemainingHours({
+      effectiveGraceDeadlineEpoch: vault.effectiveGraceDeadlineEpoch,
+      currentEpoch,
+      currentTick,
+      currentEpochInitialTick,
+    })
+  }, [isOffchain, vault, currentEpoch, currentTick, currentEpochInitialTick])
+
   const deadlineEval = useMemo(
-    () => evaluateVaultDeadline({ vault, currentEpoch }),
-    [vault, currentEpoch],
+    () =>
+      evaluateVaultDeadline({
+        vault,
+        currentEpoch,
+        ...(remainingHoursOverride !== undefined ? { remainingHoursOverride } : {}),
+      }),
+    [vault, currentEpoch, remainingHoursOverride],
   )
 
-  /**
-   * Checks session unlock cache first; if already unlocked in `chrome.storage.session`,
-   * returns `undefined` so `withUnlockedSeedOrSession` signs without re-prompting.
-   * Otherwise requires the typed passphrase and lets the tx layer unlock & cache it.
-   */
   function requirePassphrase(): string | undefined {
     if (sessionUnlocked) {
       return undefined
@@ -183,6 +223,32 @@ export function VaultDashboardTab({
     }
     onSessionPassphrase(p)
     return p
+  }
+
+  function resolveCurrentKitCheckTag4(): Uint8Array {
+    if (vault?.provenance.mode === 'offchain' && vault.provenance.kitCheckTagHex) {
+      const parsed = hexToBytes(vault.provenance.kitCheckTagHex)
+      if (parsed.byteLength === 4) return parsed
+    }
+    return new Uint8Array(4)
+  }
+
+  async function handleBuildOffchainClaimMaterial(params: {
+    commitHash32: Uint8Array
+    salt32: Uint8Array
+    kitPassphrase?: string
+  }) {
+    const passphrase = requirePassphrase()
+    const claim = await withUnlockedSeedOrSession(passphrase, (vaultSeedInput) =>
+      buildOffchainClaimMaterial({
+        vaultSeedInput,
+        commitHash32: params.commitHash32,
+        salt32: params.salt32,
+        kitPassphrase: params.kitPassphrase,
+      }),
+    )
+    onSessionUnlocked(true)
+    return claim
   }
 
   async function handleUnlockSession() {
@@ -211,7 +277,25 @@ export function VaultDashboardTab({
     setBusyAction('heartbeat')
     try {
       const passphrase = requirePassphrase()
-      const res = await submitHeartbeatTx({ passphrase, rpc, settings })
+      const res =
+        isOffchain && vault?.found
+          ? await submitOffchainHeartbeatTx({
+              passphrase,
+              rpc,
+              settings,
+              beneficiaryCommitHash32: vault.activeBeneficiaryCommitHash32,
+              kitCheckTag4: resolveCurrentKitCheckTag4(),
+              vaultNonce: vault.vaultNonce,
+              graceEpochs: vault.graceEpochs,
+              nudgeEpochs: vault.nudgeEpochs,
+              challengeEpochs: vault.challengeEpochs,
+              hasKitPassphrase:
+                vault.provenance.mode === 'offchain'
+                  ? vault.provenance.hasKitPassphraseHint
+                  : false,
+            })
+          : await submitHeartbeatTx({ passphrase, rpc, settings })
+
       onSessionUnlocked(true)
       setLastTxBanner({
         label:
@@ -239,6 +323,58 @@ export function VaultDashboardTab({
       setError(`Enter confirmation code ${pendingKit.confirmationCode} from your downloaded kit.`)
       return
     }
+
+    if (isOffchain) {
+      setBusyAction('createVault')
+      try {
+        const passphrase = requirePassphrase()
+        const tag4 =
+          pendingKit.kitCheckTag4 ??
+          computeKitCheckTag4(pendingKit.commitHash32, pendingKit.salt32)
+        const nextNonce = (vault?.vaultNonce ?? 0n) + 1n
+        const hasKitPass =
+          pendingKit.kit.offchainClaim?.wrapMode === 'passphrase-argon2id'
+
+        const res = await submitOffchainHeartbeatTx({
+          passphrase,
+          rpc,
+          settings,
+          beneficiaryCommitHash32: pendingKit.commitHash32,
+          kitCheckTag4: tag4,
+          vaultNonce: nextNonce,
+          graceEpochs,
+          nudgeEpochs,
+          challengeEpochs,
+          hasKitPassphrase: hasKitPass,
+        })
+        onSessionUnlocked(true)
+
+        await Promise.all([
+          saveEncryptedLocalKitRecovery({ kit: pendingKit.kit }),
+          saveLocalVaultUxMeta(identity, {
+            lastHeirAddress: pendingKit.beneficiaryIdentity,
+            heirKitConfirmedAt: new Date().toISOString(),
+            lastKitConfirmationCode: pendingKit.confirmationCode,
+            lastKitCheckTagHex: pendingKit.kit.offchainClaim?.kitCheckTagHex,
+            hasKitPassphrase: hasKitPass,
+          }),
+        ])
+        setSavedHeirAddress(pendingKit.beneficiaryIdentity)
+        setRedownloadHeirAddress(pendingKit.beneficiaryIdentity)
+        setLastTxBanner({
+          label: 'Off-Chain Vault Anchored on Qubic (0 Qu)',
+          txId: res.receipt.txId,
+        })
+        setPendingKit(null)
+        await onRefresh()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Off-chain anchor broadcast failed')
+      } finally {
+        setBusyAction(null)
+      }
+      return
+    }
+
     let depositQu: bigint
     try {
       depositQu = BigInt(depositInputQu.replace(/[,\s_]/g, ''))
@@ -290,6 +426,11 @@ export function VaultDashboardTab({
   }
 
   async function handleDeposit() {
+    if (isOffchain) {
+      setDrawer('none')
+      await onRefresh()
+      return
+    }
     setError(null)
     setInfoNotice(null)
     setBusyAction('deposit')
@@ -314,12 +455,30 @@ export function VaultDashboardTab({
     setBusyAction('extendGrace')
     try {
       const passphrase = requirePassphrase()
-      const res = await submitExtendGraceTx({
-        passphrase,
-        rpc,
-        settings,
-        extraEpochs: vacationEpochs,
-      })
+      const res =
+        isOffchain && vault?.found
+          ? await submitOffchainExtendGraceTx({
+              passphrase,
+              rpc,
+              settings,
+              beneficiaryCommitHash32: vault.activeBeneficiaryCommitHash32,
+              kitCheckTag4: resolveCurrentKitCheckTag4(),
+              vaultNonce: vault.vaultNonce,
+              graceEpochs: vault.graceEpochs,
+              nudgeEpochs: vault.nudgeEpochs,
+              challengeEpochs: vault.challengeEpochs,
+              extraEpochs: vacationEpochs,
+              hasKitPassphrase:
+                vault.provenance.mode === 'offchain'
+                  ? vault.provenance.hasKitPassphraseHint
+                  : false,
+            })
+          : await submitExtendGraceTx({
+              passphrase,
+              rpc,
+              settings,
+              extraEpochs: vacationEpochs,
+            })
       onSessionUnlocked(true)
       setLastTxBanner({
         label: `Countdown Paused (+${vacationEpochs} ep / +${vacationEpochs * 7}d)`,
@@ -339,6 +498,25 @@ export function VaultDashboardTab({
     setInfoNotice(null)
     setBusyAction('redownloadKit')
     try {
+      if (isOffchain) {
+        const passphrase = requirePassphrase()
+        const rebuilt = await rebuildOffchainKitFromLocalRecovery({
+          passphrase,
+          kitPassphrase: redownloadKitPassphrase.trim() || undefined,
+          networkLabel: settings.networkLabel,
+          contractIndex: settings.contractIndex,
+        })
+        onSessionUnlocked(true)
+        downloadJsonFile(
+          `QKeep_Heir_Recovery_Kit_Offchain_${identity.slice(0, 8)}_${rebuilt.confirmationCode}.json`,
+          rebuilt.kit,
+        )
+        setInfoNotice(
+          `Re-exported off-chain heir kit (${rebuilt.confirmationCode}) from encrypted local vault recovery seal.`,
+        )
+        return
+      }
+
       const commitment = await rpc.getHeirCommitment(identity)
       const knownBeneficiary =
         redownloadHeirAddress.trim() ||
@@ -365,7 +543,7 @@ export function VaultDashboardTab({
             : `Rebuilt heir kit (${rebuilt.confirmationCode}) from on-chain salt. Add your heir's address before claiming.`,
       )
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to re-download heir kit from chain')
+      setError(err instanceof Error ? err.message : 'Failed to re-download heir kit')
     } finally {
       setBusyAction(null)
     }
@@ -385,23 +563,55 @@ export function VaultDashboardTab({
     setBusyAction('updateBeneficiary')
     try {
       const passphrase = requirePassphrase()
-      const res = await submitUpdateBeneficiaryTx({
-        passphrase,
-        rpc,
-        settings,
-        newBeneficiaryCommitHash32: rotateKit.commitHash32,
-        newSalt32: rotateKit.salt32,
-        updateContactBlobs: false,
-      })
-      onSessionUnlocked(true)
-      await saveLocalVaultUxMeta(identity, {
-        lastHeirAddress: rotateKit.beneficiaryIdentity,
-        heirKitConfirmedAt: new Date().toISOString(),
-        lastKitConfirmationCode: rotateKit.confirmationCode,
-      })
+      if (isOffchain && vault?.found) {
+        const tag4 =
+          rotateKit.kitCheckTag4 ??
+          computeKitCheckTag4(rotateKit.commitHash32, rotateKit.salt32)
+        const hasKitPass =
+          rotateKit.kit.offchainClaim?.wrapMode === 'passphrase-argon2id'
+        const res = await submitOffchainUpdateBeneficiaryTx({
+          passphrase,
+          rpc,
+          settings,
+          newBeneficiaryCommitHash32: rotateKit.commitHash32,
+          newKitCheckTag4: tag4,
+          vaultNonce: vault.vaultNonce,
+          hasKitPassphrase: hasKitPass,
+        })
+        onSessionUnlocked(true)
+        await Promise.all([
+          saveEncryptedLocalKitRecovery({ kit: rotateKit.kit }),
+          saveLocalVaultUxMeta(identity, {
+            lastHeirAddress: rotateKit.beneficiaryIdentity,
+            heirKitConfirmedAt: new Date().toISOString(),
+            lastKitConfirmationCode: rotateKit.confirmationCode,
+            lastKitCheckTagHex: rotateKit.kit.offchainClaim?.kitCheckTagHex,
+            hasKitPassphrase: hasKitPass,
+          }),
+        ])
+        setLastTxBanner({
+          label: 'Off-Chain Beneficiary Rotation Scheduled (0 Qu)',
+          txId: res.receipt.txId,
+        })
+      } else {
+        const res = await submitUpdateBeneficiaryTx({
+          passphrase,
+          rpc,
+          settings,
+          newBeneficiaryCommitHash32: rotateKit.commitHash32,
+          newSalt32: rotateKit.salt32,
+          updateContactBlobs: false,
+        })
+        onSessionUnlocked(true)
+        await saveLocalVaultUxMeta(identity, {
+          lastHeirAddress: rotateKit.beneficiaryIdentity,
+          heirKitConfirmedAt: new Date().toISOString(),
+          lastKitConfirmationCode: rotateKit.confirmationCode,
+        })
+        setLastTxBanner({ label: 'updateBeneficiary Broadcast', txId: res.receipt.txId })
+      }
       setSavedHeirAddress(rotateKit.beneficiaryIdentity)
       setRedownloadHeirAddress(rotateKit.beneficiaryIdentity)
-      setLastTxBanner({ label: 'updateBeneficiary Broadcast', txId: res.receipt.txId })
       setRotateKit(null)
       setDrawer('none')
       await onRefresh()
@@ -412,9 +622,24 @@ export function VaultDashboardTab({
     }
   }
 
-  async function handleTriggerNudge() {
+  async function handleVerifyOrTriggerNudge() {
     setError(null)
     setInfoNotice(null)
+    if (isOffchain) {
+      setBusyAction('verifyChain')
+      try {
+        await onRefresh(true)
+        setInfoNotice(
+          `Cold-start chain audit verified against signed archive history (Commit ${vault?.activeBeneficiaryCommitHex.slice(0, 12) ?? '—'}…).`,
+        )
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Chain audit failed')
+      } finally {
+        setBusyAction(null)
+      }
+      return
+    }
+
     setBusyAction('triggerNudge')
     try {
       const passphrase = requirePassphrase()
@@ -440,6 +665,37 @@ export function VaultDashboardTab({
     setBusyAction('cancelAndWithdraw')
     try {
       const passphrase = requirePassphrase()
+      if (isOffchain && vault?.found) {
+        const cleanDest = sweepDestAddress.trim().toUpperCase()
+        const liveBal = walletBalanceQu ?? vault.balanceQu
+        if (cleanDest) {
+          if (!isValidQubicAddress(cleanDest) || cleanDest === identity) {
+            throw new Error(
+              'Enter a valid external 60-character Qubic address to sweep funds (or leave blank to deactivate in-place).',
+            )
+          }
+        }
+        const sweepAmount = cleanDest && liveBal > 0n ? liveBal : 0n
+        const res = await submitOffchainCancelWithdrawTx({
+          passphrase,
+          rpc,
+          settings,
+          vaultNonce: vault.vaultNonce,
+          ...(cleanDest ? { withdrawToIdentity: cleanDest, withdrawAmountQu: sweepAmount } : {}),
+        })
+        onSessionUnlocked(true)
+        setLastTxBanner({
+          label:
+            sweepAmount > 0n
+              ? `Vault Closed & Swept ${formatQu(sweepAmount)}`
+              : 'Off-Chain Vault Deactivated (0 Qu)',
+          txId: res.receipt.txId,
+        })
+        setDrawer('none')
+        await onRefresh()
+        return
+      }
+
       const res = await submitCancelAndWithdrawTx({ passphrase, rpc, settings })
       onSessionUnlocked(true)
       setLastTxBanner({ label: '100% Withdrawal Broadcast', txId: res.receipt.txId })
@@ -460,7 +716,6 @@ export function VaultDashboardTab({
     }
   }
 
-  // Ring visual calculation
   const totalWindowEpochs = Math.max(1, (vault?.graceEpochs ?? 4) + (vault?.extraGraceEpochs ?? 0))
   const progressRatio = hasActiveVault
     ? Math.max(0.06, Math.min(1, deadlineEval.remainingEpochsToGrace / totalWindowEpochs))
@@ -477,12 +732,24 @@ export function VaultDashboardTab({
           ? 'stroke-rose-500'
           : 'stroke-slate-700'
 
+  const offchainProvenance =
+    vault?.provenance.mode === 'offchain' ? vault.provenance : null
+  const isMainnetExplorer =
+    settings.primaryRpcUrl.includes('qubic.org') ||
+    settings.preset === 'mainnet-offchain' ||
+    settings.preset === 'mainnet'
+  const protectedBalanceQu = isOffchain
+    ? (walletBalanceQu ?? vault?.balanceQu ?? 0n)
+    : (vault?.balanceQu ?? 0n)
+
   return (
     <div className="space-y-3 p-3.5 text-xs">
       {/* Wallet balance & chain clock bar */}
       <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/80 px-3 py-2">
         <div>
-          <div className="text-[10px] uppercase tracking-wider text-slate-400">Wallet Balance</div>
+          <div className="text-[10px] uppercase tracking-wider text-slate-400">
+            {isOffchain ? 'Vault Address Balance' : 'Wallet Balance'}
+          </div>
           <div className="font-mono text-xs font-semibold text-slate-100">
             {walletBalanceQu !== null ? formatQu(walletBalanceQu) : '—'}
           </div>
@@ -496,7 +763,7 @@ export function VaultDashboardTab({
         </div>
       </div>
 
-      {/* Session Passphrase Unlock Bar (only shown when session cache is locked) */}
+      {/* Session Passphrase Unlock Bar */}
       {!sessionUnlocked && (
         <div className="flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/60 px-2.5 py-2">
           <Lock className="h-3.5 w-3.5 shrink-0 text-amber-400" />
@@ -533,13 +800,33 @@ export function VaultDashboardTab({
               type="button"
               disabled={busyAction !== null}
               onClick={() => void handleRedownloadHeirKit()}
-              title="Works even if the original kit file is lost — your recovery salt lives on-chain (v0.2)."
+              title={
+                isOffchain
+                  ? 'Re-exports your off-chain recovery kit from your encrypted local keystore seal.'
+                  : 'Rebuilds kit from on-chain salt (v0.2).'
+              }
               className="flex items-center gap-1 rounded bg-slate-900/80 px-2 py-0.5 text-[10px] text-emerald-300 hover:bg-slate-800 disabled:opacity-50"
             >
               <Download className="h-3 w-3" />
-              <span>{busyAction === 'redownloadKit' ? 'Rebuilding...' : 'Re-download heir kit'}</span>
+              <span>
+                {busyAction === 'redownloadKit' ? 'Rebuilding...' : 'Re-download heir kit'}
+              </span>
             </button>
           </div>
+
+          {isOffchain && protectedBalanceQu === 0n && (
+            <div className="rounded-lg border border-amber-500/30 bg-amber-950/30 px-2.5 py-1.5 text-[10px] text-amber-200">
+              Vault anchored with <strong>0 Qu</strong> — send Qu to your vault address anytime to
+              protect funds.
+            </div>
+          )}
+
+          {offchainProvenance && offchainProvenance.droppedPendingTxIds.length > 0 && (
+            <div className="rounded-lg border border-rose-500/40 bg-rose-950/40 px-2.5 py-1.5 text-[10px] text-rose-200">
+              A recent anchor transaction missed its target tick before inclusion. Click{' '}
+              <strong>Send Heartbeat</strong> to re-broadcast.
+            </div>
+          )}
 
           {/* Emergency Veto Alert when CLAIMABLE */}
           {vault.state === VaultState.CLAIMABLE && (
@@ -557,6 +844,15 @@ export function VaultDashboardTab({
                   {vault.revealedBeneficiaryIdentity ?? 'Unknown'}
                 </span>
               </p>
+              {isOffchain && (
+                <button
+                  type="button"
+                  onClick={() => setDrawer('cancel')}
+                  className="mt-1.5 text-[10px] font-semibold text-amber-300 underline"
+                >
+                  Suspect stolen kit? Open Emergency Sweep to move funds immediately →
+                </button>
+              )}
             </div>
           )}
 
@@ -602,11 +898,15 @@ export function VaultDashboardTab({
                 <div className="text-[11px] font-semibold text-slate-100">
                   {deadlineEval.headline}
                 </div>
-                <div className="text-[10px] leading-snug text-slate-400">{deadlineEval.subline}</div>
+                <div className="text-[10px] leading-snug text-slate-400">
+                  {deadlineEval.subline}
+                </div>
                 <div className="rounded-lg bg-slate-950/90 px-2.5 py-1.5">
-                  <div className="text-[9px] uppercase text-slate-500">Locked Vault Custody</div>
+                  <div className="text-[9px] uppercase text-slate-500">
+                    {isOffchain ? 'Protected Vault Balance' : 'Locked Vault Custody'}
+                  </div>
                   <div className="font-mono text-xs font-bold text-emerald-400">
-                    {formatQu(vault.balanceQu)}
+                    {formatQu(protectedBalanceQu)}
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-slate-400">
@@ -623,6 +923,33 @@ export function VaultDashboardTab({
                 </div>
               </div>
             </div>
+
+            {/* Off-Chain Anchor Provenance Strip */}
+            {offchainProvenance && (
+              <div className="mt-2.5 flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/75 px-2.5 py-1 text-[10px] text-slate-400">
+                <span>
+                  {offchainProvenance.anchorStatus === 'pending-confirmation'
+                    ? 'Pending Archive Confirmation…'
+                    : offchainProvenance.anchorStatus === 'archive-lagging'
+                      ? 'Anchored (Archive Catching Up)'
+                      : `Anchored • Tick #${offchainProvenance.lastLivenessTick.toLocaleString()}`}
+                  {offchainProvenance.kitCheckTagHex
+                    ? ` • Tag #${offchainProvenance.kitCheckTagHex}`
+                    : ''}
+                </span>
+                {isMainnetExplorer && offchainProvenance.lastLivenessTxId && (
+                  <a
+                    href={`https://explorer.qubic.org/network/tx/${offchainProvenance.lastLivenessTxId}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex items-center gap-0.5 text-emerald-400 hover:underline"
+                  >
+                    <span>Explorer</span>
+                    <ExternalLink className="h-2.5 w-2.5" />
+                  </a>
+                )}
+              </div>
+            )}
 
             {vault.hasPendingBeneficiary && (
               <div className="mt-2.5 rounded-lg border border-amber-500/30 bg-amber-950/30 px-2.5 py-1.5 text-[10px] text-amber-300">
@@ -666,7 +993,7 @@ export function VaultDashboardTab({
               }`}
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>Deposit</span>
+              <span>{isOffchain ? 'Fund' : 'Deposit'}</span>
             </button>
             <button
               type="button"
@@ -696,12 +1023,20 @@ export function VaultDashboardTab({
             <button
               type="button"
               disabled={busyAction !== null}
-              onClick={() => void handleTriggerNudge()}
-              title={`Warning lights ${vault.nudgeCount}/3 — invoke permissionless triggerNudge once grace epoch expires`}
+              onClick={() => void handleVerifyOrTriggerNudge()}
+              title={
+                isOffchain
+                  ? 'Verify full chain archive & SchnorrQ signatures from scratch'
+                  : `Warning lights ${vault.nudgeCount}/3 — invoke permissionless triggerNudge once grace epoch expires`
+              }
               className="flex flex-col items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/70 p-2 text-[10px] text-slate-300 hover:bg-slate-800 disabled:opacity-50"
             >
-              <BellRing className="h-3.5 w-3.5" />
-              <span>Nudge</span>
+              {isOffchain ? (
+                <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+              ) : (
+                <BellRing className="h-3.5 w-3.5" />
+              )}
+              <span>{isOffchain ? 'Audit' : 'Nudge'}</span>
             </button>
             <button
               type="button"
@@ -709,11 +1044,11 @@ export function VaultDashboardTab({
               className={`flex flex-col items-center gap-1 rounded-lg border p-2 text-[10px] transition ${
                 drawer === 'cancel'
                   ? 'border-rose-500 bg-rose-950/40 text-rose-300'
-                  : 'border-slate-800 bg-slate-900/70 text-rose-300 hover:bg-slate-800'
+                  : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:bg-slate-800'
               }`}
             >
               <XCircle className="h-3.5 w-3.5" />
-              <span>Withdraw</span>
+              <span>{isOffchain ? 'Sweep' : 'Withdraw'}</span>
             </button>
           </div>
 
@@ -765,32 +1100,47 @@ export function VaultDashboardTab({
 
           {drawer === 'rotate-heir' && (
             <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900 p-3">
-              {/* Re-download lost kit from on-chain salt */}
+              {/* Re-download lost kit */}
               <div className="space-y-1.5 rounded-lg border border-emerald-500/25 bg-slate-950/70 p-2.5">
                 <div className="font-semibold text-emerald-300">Lost Your Original Heir Kit?</div>
-                <p className="text-[10px] text-slate-400">
-                  Your recovery salt is stored on-chain (v0.2), so you can rebuild the kit JSON
-                  anytime.
-                </p>
-                <input
-                  type="text"
-                  value={redownloadHeirAddress}
-                  onChange={(e) => setRedownloadHeirAddress(e.target.value.toUpperCase())}
-                  placeholder="Optional: heir 60-char address (to embed & verify commit)"
-                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[10px] text-slate-100"
-                />
+                {isOffchain ? (
+                  <>
+                    <p className="text-[10px] text-slate-400">
+                      Re-export your active kit from the encrypted recovery seal stored on this
+                      device (salt is never published on-chain in off-chain mode).
+                    </p>
+                    <input
+                      type="password"
+                      value={redownloadKitPassphrase}
+                      onChange={(e) => setRedownloadKitPassphrase(e.target.value)}
+                      placeholder="Optional: new Kit Unlock Passphrase (leave blank for bearer kit)"
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] text-slate-100"
+                    />
+                  </>
+                ) : (
+                  <>
+                    <p className="text-[10px] text-slate-400">
+                      Your recovery salt is stored on-chain (v0.2), so you can rebuild the kit JSON
+                      anytime.
+                    </p>
+                    <input
+                      type="text"
+                      value={redownloadHeirAddress}
+                      onChange={(e) => setRedownloadHeirAddress(e.target.value.toUpperCase())}
+                      placeholder="Optional: heir 60-char address (to embed & verify commit)"
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-[10px] text-slate-100"
+                    />
+                  </>
+                )}
                 <button
                   type="button"
                   disabled={busyAction !== null}
                   onClick={() => void handleRedownloadHeirKit()}
-                  title="Works even if the original kit file is lost — your recovery salt lives on-chain (v0.2)."
                   className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-500/40 bg-slate-900 py-1.5 font-medium text-emerald-300 hover:bg-slate-800 disabled:opacity-50"
                 >
                   <Download className="h-3.5 w-3.5" />
                   <span>
-                    {busyAction === 'redownloadKit'
-                      ? 'Querying On-Chain Salt...'
-                      : 'Re-download heir kit'}
+                    {busyAction === 'redownloadKit' ? 'Re-exporting Kit...' : 'Re-download heir kit'}
                   </span>
                 </button>
               </div>
@@ -802,8 +1152,18 @@ export function VaultDashboardTab({
                   {Math.max(1, Math.floor(vault.graceEpochs / 2))} ep)
                 </div>
 
+                {isOffchain && (
+                  <div className="rounded-lg border border-amber-500/30 bg-amber-950/30 p-2 text-[10px] text-amber-200">
+                    <strong>Security note:</strong> Soft rotation on the same vault address updates
+                    on-chain commitment checks for lost/undelivered kits. To revoke a bearer kit
+                    already handed to an ex-heir, use <strong>Sweep</strong> to move funds to a new
+                    vault seed.
+                  </div>
+                )}
+
                 <HeirWizard
                   principalIdentity={identity}
+                  vaultMode={vaultMode}
                   contractIndex={settings.contractIndex}
                   networkLabel={settings.networkLabel}
                   graceEpochs={vault.graceEpochs}
@@ -816,6 +1176,7 @@ export function VaultDashboardTab({
                   onKitBuilt={setRotateKit}
                   onKitCleared={() => setRotateKit(null)}
                   onError={setError}
+                  onBuildOffchainClaim={isOffchain ? handleBuildOffchainClaimMaterial : undefined}
                 />
 
                 {rotateKit && (
@@ -837,19 +1198,35 @@ export function VaultDashboardTab({
           {drawer === 'cancel' && (
             <div className="space-y-2 rounded-xl border border-rose-500/40 bg-rose-950/30 p-3">
               <div className="font-semibold text-rose-200">
-                Cancel Vault &amp; Withdraw 100% ({formatQu(vault.balanceQu)})
+                {isOffchain
+                  ? `Close Off-Chain Vault / Sweep Balance (${formatQu(protectedBalanceQu)})`
+                  : `Cancel Vault & Withdraw 100% (${formatQu(vault.balanceQu)})`}
               </div>
               <p className="text-[11px] text-rose-300/90">
-                Zero protocol fee while alive. Immediately refunds 100% of principal custody and
-                marks vault VETOED / RESET.
+                {isOffchain
+                  ? 'Broadcasts OP_CANCEL_WITHDRAW to mark this vault VETOED / RESET. Optionally enter an external Qubic address below to sweep 100% of Qu atomically (0 Qu fee).'
+                  : 'Zero protocol fee while alive. Immediately refunds 100% of principal custody and marks vault VETOED / RESET.'}
               </p>
+              {isOffchain && (
+                <input
+                  type="text"
+                  value={sweepDestAddress}
+                  onChange={(e) => setSweepDestAddress(e.target.value.toUpperCase())}
+                  placeholder="Optional: 60-char destination address to sweep 100% Qu"
+                  className="w-full rounded-lg border border-rose-500/40 bg-slate-950 px-2.5 py-1.5 font-mono text-[10px] text-slate-100"
+                />
+              )}
               <button
                 type="button"
                 disabled={busyAction !== null}
                 onClick={() => void handleCancelVault()}
                 className="w-full rounded-lg bg-rose-600 py-2 font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
               >
-                Confirm Full Withdrawal
+                {isOffchain
+                  ? sweepDestAddress.trim()
+                    ? 'Confirm Sweep & Close Vault'
+                    : 'Deactivate Vault In-Place (0 Qu)'
+                  : 'Confirm Full Withdrawal'}
               </button>
             </div>
           )}
@@ -857,7 +1234,6 @@ export function VaultDashboardTab({
       ) : (
         /* FIRST-RUN SETUP CHECKLIST + GUIDED FLOW */
         <div className="space-y-3">
-          {/* 5-step Setup Checklist */}
           <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-3">
             <div className="mb-2 flex items-center justify-between">
               <span className="text-xs font-semibold text-emerald-400">
@@ -918,7 +1294,6 @@ export function VaultDashboardTab({
             </ol>
           </div>
 
-          {/* Step ② Panel: Fund Wizard */}
           {activeSetupPanel === 'fund' ? (
             <FundWizard
               identity={identity}
@@ -931,11 +1306,12 @@ export function VaultDashboardTab({
               onPrimaryAction={() => setFocusedSetupPanel('lock')}
             />
           ) : (
-            /* Steps ③ & ④ Panel: Lock Deposit + Heir Wizard */
             <div className="space-y-2.5 rounded-2xl border border-slate-800 bg-slate-900/85 p-3.5">
               <div className="flex items-center justify-between">
                 <span className="text-sm font-semibold text-emerald-400">
-                  Lock Deposit &amp; Create QKeep Vault
+                  {isOffchain
+                    ? 'Anchor Off-Chain Vault on Qubic'
+                    : 'Lock Deposit & Create QKeep Vault'}
                 </span>
                 <button
                   type="button"
@@ -946,22 +1322,24 @@ export function VaultDashboardTab({
                 </button>
               </div>
 
-              <div>
-                <div className="mb-1 flex justify-between text-[11px]">
-                  <span className="text-slate-300">Initial Deposit (Qu)</span>
-                  {protocolStats && (
-                    <span className="text-[10px] text-slate-400">
-                      Cap: {formatQu(protocolStats.currentPerVaultCapQu)}
-                    </span>
-                  )}
+              {!isOffchain && (
+                <div>
+                  <div className="mb-1 flex justify-between text-[11px]">
+                    <span className="text-slate-300">Initial Deposit (Qu)</span>
+                    {protocolStats && (
+                      <span className="text-[10px] text-slate-400">
+                        Cap: {formatQu(protocolStats.currentPerVaultCapQu)}
+                      </span>
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    value={depositInputQu}
+                    onChange={(e) => setDepositInputQu(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+                  />
                 </div>
-                <input
-                  type="text"
-                  value={depositInputQu}
-                  onChange={(e) => setDepositInputQu(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
-                />
-              </div>
+              )}
 
               {/* Timers */}
               <div className="grid grid-cols-3 gap-2">
@@ -1011,12 +1389,13 @@ export function VaultDashboardTab({
               <div className="text-[10px] text-slate-400">
                 Total silence before heir payout: ~
                 {(graceEpochs + nudgeEpochs + challengeEpochs) * 7} days (
-                {graceEpochs + nudgeEpochs + challengeEpochs} epochs) • 0 Qu fee while alive.
+                {graceEpochs + nudgeEpochs + challengeEpochs} epochs) •{' '}
+                {isOffchain ? '0 Qu anchor & 0% claim fee.' : '0 Qu fee while alive.'}
               </div>
 
-              {/* 3-Path Heir Wizard + Kit Download Gate */}
               <HeirWizard
                 principalIdentity={identity}
+                vaultMode={vaultMode}
                 contractIndex={settings.contractIndex}
                 networkLabel={settings.networkLabel}
                 graceEpochs={graceEpochs}
@@ -1028,54 +1407,58 @@ export function VaultDashboardTab({
                 onKitBuilt={setPendingKit}
                 onKitCleared={() => setPendingKit(null)}
                 onError={setError}
+                onBuildOffchainClaim={isOffchain ? handleBuildOffchainClaimMaterial : undefined}
               />
 
-              {/* Optional OC encrypted contact drawer */}
-              <button
-                type="button"
-                onClick={() => setShowContacts(!showContacts)}
-                className="text-left text-[11px] font-medium text-emerald-400 hover:underline"
-              >
-                {showContacts ? '▾ Hide' : '▸ Optional:'} Encrypted OC Nudge Contacts (Telegram /
-                Email)
-              </button>
+              {!isOffchain && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setShowContacts(!showContacts)}
+                    className="text-left text-[11px] font-medium text-emerald-400 hover:underline"
+                  >
+                    {showContacts ? '▾ Hide' : '▸ Optional:'} Encrypted OC Nudge Contacts (Telegram
+                    / Email)
+                  </button>
 
-              {showContacts && (
-                <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-slate-800 bg-slate-950/70 p-2">
-                  <input
-                    type="text"
-                    value={principalTelegram}
-                    onChange={(e) => setPrincipalTelegram(e.target.value)}
-                    placeholder="Your Telegram @/chatId"
-                    className="rounded border border-slate-800 bg-slate-900 px-2 py-1 text-[11px]"
-                  />
-                  <input
-                    type="email"
-                    value={principalEmail}
-                    onChange={(e) => setPrincipalEmail(e.target.value)}
-                    placeholder="Your Email"
-                    className="rounded border border-slate-800 bg-slate-900 px-2 py-1 text-[11px]"
-                  />
-                  <input
-                    type="text"
-                    value={heirTelegram}
-                    onChange={(e) => setHeirTelegram(e.target.value)}
-                    placeholder="Heir Telegram"
-                    className="rounded border border-slate-800 bg-slate-900 px-2 py-1 text-[11px]"
-                  />
-                  <input
-                    type="email"
-                    value={heirEmail}
-                    onChange={(e) => setHeirEmail(e.target.value)}
-                    placeholder="Heir Email"
-                    className="rounded border border-slate-800 bg-slate-900 px-2 py-1 text-[11px]"
-                  />
-                  <div className="col-span-2 text-[10px] text-slate-500">
-                    {settings.primaryRelayerPubKeyHex
-                      ? 'Sealed locally via libsodium crypto_box_seal before tx build.'
-                      : 'Configure a Relayer X25519 public key in Settings to seal contact ciphertext on-chain.'}
-                  </div>
-                </div>
+                  {showContacts && (
+                    <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-slate-800 bg-slate-950/70 p-2">
+                      <input
+                        type="text"
+                        value={principalTelegram}
+                        onChange={(e) => setPrincipalTelegram(e.target.value)}
+                        placeholder="Your Telegram @/chatId"
+                        className="rounded border border-slate-800 bg-slate-900 px-2 py-1 text-[11px]"
+                      />
+                      <input
+                        type="email"
+                        value={principalEmail}
+                        onChange={(e) => setPrincipalEmail(e.target.value)}
+                        placeholder="Your Email"
+                        className="rounded border border-slate-800 bg-slate-900 px-2 py-1 text-[11px]"
+                      />
+                      <input
+                        type="text"
+                        value={heirTelegram}
+                        onChange={(e) => setHeirTelegram(e.target.value)}
+                        placeholder="Heir Telegram"
+                        className="rounded border border-slate-800 bg-slate-900 px-2 py-1 text-[11px]"
+                      />
+                      <input
+                        type="email"
+                        value={heirEmail}
+                        onChange={(e) => setHeirEmail(e.target.value)}
+                        placeholder="Heir Email"
+                        className="rounded border border-slate-800 bg-slate-900 px-2 py-1 text-[11px]"
+                      />
+                      <div className="col-span-2 text-[10px] text-slate-500">
+                        {settings.primaryRelayerPubKeyHex
+                          ? 'Sealed locally via libsodium crypto_box_seal before tx build.'
+                          : 'Configure a Relayer X25519 public key in Settings to seal contact ciphertext on-chain.'}
+                      </div>
+                    </div>
+                  )}
+                </>
               )}
 
               <button
@@ -1085,22 +1468,24 @@ export function VaultDashboardTab({
                 className="w-full rounded-xl bg-emerald-600 py-2.5 text-sm font-bold text-white shadow-lg shadow-emerald-950/50 transition hover:bg-emerald-500 disabled:opacity-40"
               >
                 {busyAction === 'createVault'
-                  ? 'Signing & Broadcasting createVault...'
-                  : '2. Sign & Create QKeep Vault'}
+                  ? isOffchain
+                    ? 'Signing & Anchoring on Qubic...'
+                    : 'Signing & Broadcasting createVault...'
+                  : isOffchain
+                    ? '2. Sign & Anchor Off-Chain Vault (0 Qu, Feeless)'
+                    : '2. Sign & Create QKeep Vault'}
               </button>
             </div>
           )}
         </div>
       )}
 
-      {/* Info notice (e.g. kit rebuild confirmation) */}
       {infoNotice && (
         <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/30 p-2.5 text-[11px] text-emerald-200">
           {infoNotice}
         </div>
       )}
 
-      {/* Last broadcast receipt */}
       {lastTxBanner && (
         <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/30 p-2.5 text-[10px] text-emerald-200">
           <div className="flex items-center justify-between font-semibold text-emerald-300">

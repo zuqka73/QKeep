@@ -6,11 +6,14 @@ import {
   loadKeystoreMetadata,
   type KeystorePublicMetadata,
 } from '../lib/keystore/vault-keystore'
-import { type DecodedProtocolStats, type DecodedVaultView } from '../lib/qkeep/codec'
+import { type DecodedProtocolStats } from '../lib/qkeep/codec'
+import { type VaultView } from '../lib/qkeep/offchain-types'
+import { createVaultViewProvider } from '../lib/qkeep/vault-provider'
 import {
   LOCAL_TESTNET_PRESET,
   loadNetworkSettings,
   QKeepRpcClient,
+  resolveVaultMode,
   type QKeepNetworkSettings,
 } from '../lib/rpc/client'
 import { HeirClaimTab } from './HeirClaimTab'
@@ -23,59 +26,61 @@ type PopupTab = 'vault' | 'claim' | 'settings'
 export function App() {
   const [booting, setBooting] = useState(true)
   const [keystoreMeta, setKeystoreMeta] = useState<KeystorePublicMetadata | null>(null)
+  const [guestHeirMode, setGuestHeirMode] = useState(false)
   const [settings, setSettings] = useState<QKeepNetworkSettings>(LOCAL_TESTNET_PRESET)
   const [activeTab, setActiveTab] = useState<PopupTab>('vault')
   const [sessionPassphrase, setSessionPassphrase] = useState('')
   const [sessionUnlocked, setSessionUnlocked] = useState(false)
 
-  const [vault, setVault] = useState<DecodedVaultView | null>(null)
+  const [vault, setVault] = useState<VaultView | null>(null)
   const [protocolStats, setProtocolStats] = useState<DecodedProtocolStats | null>(null)
   const [walletBalanceQu, setWalletBalanceQu] = useState<bigint | null>(null)
   const [currentEpoch, setCurrentEpoch] = useState(0)
   const [currentTick, setCurrentTick] = useState(0)
+  const [currentEpochInitialTick, setCurrentEpochInitialTick] = useState<number | undefined>(
+    undefined,
+  )
   const [rpcOnline, setRpcOnline] = useState<boolean | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [copiedId, setCopiedId] = useState(false)
 
   const syncChainState = useCallback(
-    async (meta: KeystorePublicMetadata | null, net: QKeepNetworkSettings) => {
-      if (!meta) return
-      setRefreshing(true)
+    async (
+      meta: KeystorePublicMetadata | null,
+      net: QKeepNetworkSettings,
+      forceFullRescan = false,
+    ) => {
       const rpc = new QKeepRpcClient(net)
-      try {
-        const [tickRes, balRes, vaultRes, statsRes] = await Promise.allSettled([
-          rpc.getTickSnapshot(),
-          rpc.getBalance(meta.identity),
-          rpc.getVault(meta.identity),
-          rpc.getProtocolStats(),
-        ])
+      if (!meta) {
+        try {
+          const tickSnap = await rpc.getTickSnapshot()
+          setCurrentTick(tickSnap.tick)
+          if (tickSnap.epoch > 0) setCurrentEpoch(tickSnap.epoch)
+          setCurrentEpochInitialTick(tickSnap.initialTick)
+          setRpcOnline(true)
+        } catch {
+          setRpcOnline(false)
+        }
+        return
+      }
 
-        let online = false
-        if (tickRes.status === 'fulfilled') {
-          setCurrentTick(tickRes.value.tick)
-          if (tickRes.value.epoch > 0) setCurrentEpoch(tickRes.value.epoch)
-          online = true
-        }
-        if (balRes.status === 'fulfilled') {
-          setWalletBalanceQu(balRes.value.balanceQu)
-          online = true
-        }
-        if (vaultRes.status === 'fulfilled') {
-          setVault(vaultRes.value)
-          online = true
-        }
-        if (statsRes.status === 'fulfilled') {
-          setProtocolStats(statsRes.value)
-          if (statsRes.value.currentEpoch > 0) {
-            setCurrentEpoch(statsRes.value.currentEpoch)
-          }
-          online = true
-        }
-        setRpcOnline(online)
+      setRefreshing(true)
+      try {
+        const provider = createVaultViewProvider(rpc, net)
+        const snap = await provider.getVaultView(meta.identity, { forceFullRescan })
+        setVault(snap.vault)
+        setProtocolStats(snap.protocolStats)
+        setWalletBalanceQu(snap.walletBalanceQu)
+        if (snap.currentEpoch > 0) setCurrentEpoch(snap.currentEpoch)
+        if (snap.currentTick > 0) setCurrentTick(snap.currentTick)
+        setCurrentEpochInitialTick(snap.currentEpochInitialTick)
+        setRpcOnline(true)
 
         if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
           void chrome.runtime.sendMessage({ type: 'QKEEP_SYNC_NOW' }).catch(() => undefined)
         }
+      } catch {
+        setRpcOnline(false)
       } finally {
         setRefreshing(false)
       }
@@ -93,9 +98,7 @@ export function App() {
         setSessionUnlocked(unlocked)
       }
       setBooting(false)
-      if (meta) {
-        await syncChainState(meta, net)
-      }
+      await syncChainState(meta, net)
     })()
   }, [syncChainState])
 
@@ -120,6 +123,20 @@ export function App() {
     )
   }
 
+  const isOffchain = resolveVaultMode(settings) === 'offchain'
+  const networkSubtitle =
+    settings.preset === 'mainnet-offchain'
+      ? 'Mainnet • Direct Custody'
+      : settings.preset === 'mainnet'
+        ? 'Mainnet'
+        : settings.preset === 'local-testnet'
+          ? isOffchain
+            ? 'Testnet • Off-Chain'
+            : 'Testnet :50420'
+          : isOffchain
+            ? 'Custom • Off-Chain'
+            : 'Custom RPC'
+
   return (
     <div className="flex min-h-[600px] w-[420px] flex-col bg-slate-950 text-slate-100">
       {/* Top Header */}
@@ -131,9 +148,15 @@ export function App() {
           <div>
             <div className="flex items-center gap-1.5">
               <span className="text-sm font-bold tracking-tight text-white">QKeep</span>
-              <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[9px] text-emerald-400">
-                SC #{settings.contractIndex}
-              </span>
+              {isOffchain ? (
+                <span className="rounded bg-emerald-950/80 px-1.5 py-0.5 font-mono text-[9px] text-emerald-300 ring-1 ring-emerald-500/30">
+                  OFF-CHAIN
+                </span>
+              ) : (
+                <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[9px] text-emerald-400">
+                  SC #{settings.contractIndex}
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-1.5 text-[10px] text-slate-400">
               <span
@@ -145,13 +168,7 @@ export function App() {
                       : 'bg-rose-500'
                 }`}
               />
-              <span>
-                {settings.preset === 'mainnet'
-                  ? 'Mainnet'
-                  : settings.preset === 'local-testnet'
-                    ? 'Testnet :50420'
-                    : 'Custom RPC'}
-              </span>
+              <span>{networkSubtitle}</span>
             </div>
           </div>
         </div>
@@ -197,9 +214,18 @@ export function App() {
       </header>
 
       {/* Main Content */}
-      {!keystoreMeta ? (
+      {!keystoreMeta && !guestHeirMode ? (
         <main className="flex-1 overflow-y-auto">
           <OnboardingView
+            settings={settings}
+            onSettingsChanged={(next) => {
+              setSettings(next)
+              void syncChainState(null, next)
+            }}
+            onOpenHeirClaim={() => {
+              setGuestHeirMode(true)
+              setActiveTab('claim')
+            }}
             onCompleted={(meta, pass) => {
               setKeystoreMeta(meta)
               setSessionPassphrase(pass)
@@ -211,23 +237,40 @@ export function App() {
       ) : (
         <>
           <main className="flex-1 overflow-y-auto">
-            {activeTab === 'vault' && (
-              <VaultDashboardTab
-                identity={keystoreMeta.identity}
-                walletBalanceQu={walletBalanceQu}
-                currentEpoch={currentEpoch}
-                currentTick={currentTick}
-                vault={vault}
-                protocolStats={protocolStats}
-                settings={settings}
-                sessionPassphrase={sessionPassphrase}
-                sessionUnlocked={sessionUnlocked}
-                onSessionPassphrase={setSessionPassphrase}
-                onSessionUnlocked={setSessionUnlocked}
-                onWalletBalanceUpdated={setWalletBalanceQu}
-                onRefresh={() => syncChainState(keystoreMeta, settings)}
-              />
-            )}
+            {activeTab === 'vault' &&
+              (keystoreMeta ? (
+                <VaultDashboardTab
+                  identity={keystoreMeta.identity}
+                  walletBalanceQu={walletBalanceQu}
+                  currentEpoch={currentEpoch}
+                  currentTick={currentTick}
+                  currentEpochInitialTick={currentEpochInitialTick}
+                  vault={vault}
+                  protocolStats={protocolStats}
+                  settings={settings}
+                  sessionPassphrase={sessionPassphrase}
+                  sessionUnlocked={sessionUnlocked}
+                  onSessionPassphrase={setSessionPassphrase}
+                  onSessionUnlocked={setSessionUnlocked}
+                  onWalletBalanceUpdated={setWalletBalanceQu}
+                  onRefresh={(forceFull) => syncChainState(keystoreMeta, settings, forceFull)}
+                />
+              ) : (
+                <OnboardingView
+                  settings={settings}
+                  onSettingsChanged={(next) => {
+                    setSettings(next)
+                    void syncChainState(null, next)
+                  }}
+                  onCompleted={(meta, pass) => {
+                    setKeystoreMeta(meta)
+                    setGuestHeirMode(false)
+                    setSessionPassphrase(pass)
+                    setSessionUnlocked(true)
+                    void syncChainState(meta, settings)
+                  }}
+                />
+              ))}
             {activeTab === 'claim' && (
               <HeirClaimTab
                 currentEpoch={currentEpoch}
@@ -252,6 +295,7 @@ export function App() {
                 }}
                 onKeystoreCleared={() => {
                   setKeystoreMeta(null)
+                  setGuestHeirMode(false)
                   setSessionPassphrase('')
                   setSessionUnlocked(false)
                   setVault(null)
@@ -272,7 +316,7 @@ export function App() {
               }`}
             >
               <Shield className="h-3.5 w-3.5" />
-              <span>My Vault</span>
+              <span>{keystoreMeta ? 'My Vault' : 'Create Vault'}</span>
             </button>
             <button
               type="button"

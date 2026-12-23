@@ -27,6 +27,7 @@ export const buildManifest = (mode: ManifestMode, pkgVersion = '0.1.0') => {
     permissions: ['storage', 'alarms', 'notifications'],
     host_permissions: [
       'https://rpc.qubic.org/*',
+      'https://api.qubic.org/*',
       'http://127.0.0.1/*',
       'http://localhost/*',
       'https://*/*',
@@ -38,7 +39,7 @@ export const buildManifest = (mode: ManifestMode, pkgVersion = '0.1.0') => {
     },
     content_security_policy: {
       extension_pages:
-        "script-src 'self'; object-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://rpc.qubic.org http://127.0.0.1:* http://localhost:* https://* http://*",
+        "script-src 'self'; object-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://rpc.qubic.org https://api.qubic.org http://127.0.0.1:* http://localhost:* https://* http://*",
     },
   }
 }

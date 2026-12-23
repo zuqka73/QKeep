@@ -1,4 +1,4 @@
-import { Check, Copy, FileKey, KeyRound, PlusCircle, ShieldCheck } from 'lucide-react'
+import { ArrowRight, Check, Copy, FileKey, Globe, KeyRound, PlusCircle, ShieldCheck } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import {
   deriveAccountFromSeedInput,
@@ -15,14 +15,29 @@ import {
   type KeystoreKdfType,
   type KeystorePublicMetadata,
 } from '../lib/keystore/vault-keystore'
+import {
+  LOCAL_TESTNET_PRESET,
+  MAINNET_OFFCHAIN_PRESET,
+  resolveVaultMode,
+  saveNetworkSettings,
+  type QKeepNetworkSettings,
+} from '../lib/rpc/client'
 
 interface OnboardingViewProps {
+  settings?: QKeepNetworkSettings
+  onSettingsChanged?: (next: QKeepNetworkSettings) => void
+  onOpenHeirClaim?: () => void
   onCompleted: (meta: KeystorePublicMetadata, sessionPassphrase: string) => void
 }
 
 type OnboardingMode = 'create' | 'raw-seed' | 'vault-file'
 
-export function OnboardingView({ onCompleted }: OnboardingViewProps) {
+export function OnboardingView({
+  settings,
+  onSettingsChanged,
+  onOpenHeirClaim,
+  onCompleted,
+}: OnboardingViewProps) {
   const [mode, setMode] = useState<OnboardingMode>('create')
   const [generatedSeed, setGeneratedSeed] = useState<string>(() => generateRandomQubicSeed55())
   const [generatedIdentity, setGeneratedIdentity] = useState<string>('')
@@ -181,6 +196,49 @@ export function OnboardingView({ onCompleted }: OnboardingViewProps) {
           while signing.
         </p>
       </div>
+
+      {settings && onSettingsChanged && (
+        <div className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-900/80 p-2.5">
+          <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            <Globe className="h-3 w-3 text-emerald-400" />
+            <span>Target Network Tier</span>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+            <button
+              type="button"
+              onClick={async () => {
+                const next = { ...MAINNET_OFFCHAIN_PRESET }
+                await saveNetworkSettings(next)
+                onSettingsChanged(next)
+              }}
+              className={`rounded-lg border px-2 py-1.5 text-left transition ${
+                resolveVaultMode(settings) === 'offchain'
+                  ? 'border-emerald-500 bg-emerald-950/40 text-emerald-200'
+                  : 'border-slate-800 bg-slate-950 text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              <div className="font-semibold">Mainnet Off-Chain</div>
+              <div className="text-[9px] text-emerald-400">Live today • rpc.qubic.org</div>
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                const next = { ...LOCAL_TESTNET_PRESET }
+                await saveNetworkSettings(next)
+                onSettingsChanged(next)
+              }}
+              className={`rounded-lg border px-2 py-1.5 text-left transition ${
+                settings.preset === 'local-testnet' && resolveVaultMode(settings) === 'contract'
+                  ? 'border-emerald-500 bg-emerald-950/40 text-emerald-200'
+                  : 'border-slate-800 bg-slate-950 text-slate-300 hover:bg-slate-800'
+              }`}
+            >
+              <div className="font-semibold">Local Testnet</div>
+              <div className="text-[9px] text-slate-400">:50420 • SC #30</div>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Mode selector */}
       <div className="grid grid-cols-3 gap-1.5 rounded-lg bg-slate-900 p-1">
@@ -417,6 +475,18 @@ export function OnboardingView({ onCompleted }: OnboardingViewProps) {
       >
         {busy ? 'Deriving Key & Encrypting Seed...' : 'Encrypt & Activate QKeep Vault'}
       </button>
+
+      {onOpenHeirClaim && (
+        <button
+          type="button"
+          onClick={onOpenHeirClaim}
+          className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/80 py-2 text-[11px] font-medium text-emerald-300 hover:border-emerald-500/40 hover:bg-slate-800"
+        >
+          <KeyRound className="h-3.5 w-3.5" />
+          <span>Claim an Inheritance (Heir Mode — No Vault Needed)</span>
+          <ArrowRight className="h-3 w-3" />
+        </button>
+      )}
     </div>
   )
 }

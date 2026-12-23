@@ -5,14 +5,30 @@ import {
   evaluateVaultDeadline,
   type BadgeUrgency,
 } from '../lib/monitor/deadline'
-import { loadNetworkSettings, QKeepRpcClient } from '../lib/rpc/client'
+import { VaultState } from '../lib/qkeep/constants'
+import { computeIntraEpochRemainingHours } from '../lib/qkeep/offchain-state'
+import { createVaultViewProvider } from '../lib/qkeep/vault-provider'
+import {
+  loadNetworkSettings,
+  QKeepRpcClient,
+  resolveVaultMode,
+  type QKeepVaultMode,
+} from '../lib/rpc/client'
 
 export const QKEEP_ALARM_NAME = 'qkeep-vault-monitor'
 export const MONITOR_SNAPSHOT_STORAGE_KEY = 'qkeep.monitor.snapshot.v1'
 export const LAST_NOTIFICATION_KEY_STORAGE = 'qkeep.monitor.lastNotifiedKey.v1'
+export const LAST_KNOWN_BALANCE_KEY_PREFIX = 'qkeep.monitor.lastBalance.v1.'
+
+interface StoredBalanceRecordV1 {
+  schemaVersion: 1
+  balanceQuString: string
+  updatedAt: string
+}
 
 export interface CachedMonitorSnapshot {
   checkedAt: string
+  vaultMode?: QKeepVaultMode
   identity: string | null
   currentEpoch: number
   currentTick: number
@@ -64,11 +80,13 @@ export async function pollVaultAndSyncBadge(): Promise<CachedMonitorSnapshot> {
       loadKeystoreMetadata(),
       loadNetworkSettings(),
     ])
+    const vaultMode = resolveVaultMode(settings)
 
     if (!keystoreMeta) {
       await applyActionBadge('', BADGE_COLORS.inactive)
       const emptySnap: CachedMonitorSnapshot = {
         checkedAt,
+        vaultMode,
         identity: null,
         currentEpoch: 0,
         currentTick: 0,
@@ -84,26 +102,59 @@ export async function pollVaultAndSyncBadge(): Promise<CachedMonitorSnapshot> {
     }
 
     const rpc = new QKeepRpcClient(settings)
-    const [tickSnap, vault] = await Promise.all([
-      rpc.getTickSnapshot(),
-      rpc.getVault(keystoreMeta.identity),
-    ])
+    const provider = createVaultViewProvider(rpc, settings, extensionStorage)
+    const viewSnap = await provider.getVaultView(keystoreMeta.identity)
+    const { vault, currentEpoch, currentTick, walletBalanceQu, endpointUsed } = viewSnap
 
-    // Also try getProtocolStats if tick-info omitted epoch (0)
-    let currentEpoch = tickSnap.epoch
-    if (currentEpoch === 0) {
-      try {
-        const stats = await rpc.getProtocolStats()
-        currentEpoch = stats.currentEpoch
-      } catch {
-        // Keep tickSnap.epoch
-      }
-    }
+    const remainingHoursOverride =
+      vaultMode === 'offchain' && vault.found && vault.state === VaultState.ALIVE
+        ? computeIntraEpochRemainingHours({
+            effectiveGraceDeadlineEpoch: vault.effectiveGraceDeadlineEpoch,
+            currentEpoch,
+            currentTick,
+            currentEpochInitialTick: viewSnap.currentEpochInitialTick,
+          })
+        : undefined
 
-    const evaluation = evaluateVaultDeadline({
+    let evaluation = evaluateVaultDeadline({
       vault,
       currentEpoch,
+      ...(remainingHoursOverride !== undefined ? { remainingHoursOverride } : {}),
     })
+
+    // Off-chain unexpected balance-drain detector (OFFCHAIN_SPEC.md §6.1 T1 / §10.5)
+    if (vaultMode === 'offchain' && vault.found) {
+      const balKey = `${LAST_KNOWN_BALANCE_KEY_PREFIX}${keystoreMeta.identity}`
+      const prevRec = await extensionStorage.get<StoredBalanceRecordV1>(balKey)
+      const prevQu =
+        prevRec?.schemaVersion === 1 ? BigInt(prevRec.balanceQuString || '0') : 0n
+
+      await extensionStorage.set<StoredBalanceRecordV1>(balKey, {
+        schemaVersion: 1,
+        balanceQuString: walletBalanceQu.toString(),
+        updatedAt: checkedAt,
+      })
+
+      if (
+        (vault.state === VaultState.ALIVE || vault.state === VaultState.NUDGING) &&
+        prevQu > 0n &&
+        walletBalanceQu === 0n
+      ) {
+        evaluation = {
+          ...evaluation,
+          urgency: 'critical',
+          badgeText: 'ALRT',
+          badgeColor: BADGE_COLORS.critical,
+          headline: 'VAULT BALANCE DRAINED',
+          subline: 'Protected Qu balance dropped to 0 while active. Check tx history immediately.',
+          shouldNotify: true,
+          notificationKey: `balance-drain:${vault.vaultNonce.toString()}:${currentTick}`,
+          notificationTitle: 'CRITICAL: QKeep Off-Chain Vault Balance Drained',
+          notificationMessage:
+            'Your vault address balance dropped to 0 Qu without a QKeep cancellation transaction. Open QKeep to inspect history.',
+        }
+      }
+    }
 
     await applyActionBadge(evaluation.badgeText, evaluation.badgeColor)
     await maybeDispatchDesktopNotification({
@@ -115,10 +166,11 @@ export async function pollVaultAndSyncBadge(): Promise<CachedMonitorSnapshot> {
 
     const snap: CachedMonitorSnapshot = {
       checkedAt,
+      vaultMode,
       identity: keystoreMeta.identity,
       currentEpoch,
-      currentTick: tickSnap.tick,
-      endpointUsed: tickSnap.endpointUsed,
+      currentTick,
+      endpointUsed,
       urgency: evaluation.urgency,
       badgeText: evaluation.badgeText,
       headline: evaluation.headline,
