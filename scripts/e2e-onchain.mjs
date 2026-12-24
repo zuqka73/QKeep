@@ -219,7 +219,7 @@ async function cmdFire() {
 
 // ---------------------------------------------------------------------------
 // Full heir-claim E2E (`claim` subcommand) — requires a fast-epoch chain:
-// set EPOCH_TICK_CAPACITY=601 in the kit .env (601 % 4 == 1 keeps revenue.h
+// set EPOCH_TICK_CAPACITY=1349 in the kit .env (1349 % 4 == 1 + >=1348 satisfies revenue.h
 // assert happy) so epochs advance every ~10 min instead of ~60 days.
 // Flow: burn -> createVault(grace=2,nudge=1,challenge=1) -> wait claimOpen
 // (= creation+3 epochs) -> wrong-salt initiateClaim stays ALIVE (K12 commit
@@ -362,8 +362,18 @@ async function cmdClaim() {
   }
 
   console.log('[9] heir-signed finalizeClaim -> CLAIMED(4) + payout');
-  await submitProc(heirSecret, heirPublic, QKEEP_PROC_FINALIZE_CLAIM, finalizeClaimInput(publicKey));
-  if (await waitState(4, publicKey) === null) { console.log('FATAL: never reached CLAIMED'); process.exit(1); }
+  // Robust resend: the contract records claimInitiatedEpoch at INCLUSION time, which
+  // can roll +1 epoch vs send time at a boundary -> first finalize TOO_EARLY (Dec 23
+  // false-negative: sent at 235, eligible became 236). Resends are harmless no-ops
+  // once CLAIMED (INVALID_STATE). Covers up to 30 min of epoch maturation.
+  {
+    const dl = Date.now() + 30 * 60 * 1000;
+    while (Date.now() < dl && (await vaultState(publicKey)) !== 4) {
+      await submitProc(heirSecret, heirPublic, QKEEP_PROC_FINALIZE_CLAIM, finalizeClaimInput(publicKey));
+      for (let i = 0; i < 4 && (await vaultState(publicKey)) !== 4; i++) await sleep(22500);
+    }
+  }
+  if (await waitState(4, publicKey) === null) { console.log('FATAL: never reached CLAIMED - resume with: node scripts/e2e-onchain.mjs finalize'); process.exit(1); }
   console.log('  *** vault CLAIMED ***');
 
   await sleep(10000);
