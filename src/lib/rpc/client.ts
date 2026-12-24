@@ -152,6 +152,11 @@ export async function loadNetworkSettings(
 ): Promise<QKeepNetworkSettings> {
   const saved = await storage.get<QKeepNetworkSettings>(NETWORK_SETTINGS_STORAGE_KEY)
   if (!saved) return { ...MAINNET_OFFCHAIN_PRESET }
+  // Migrate stale settings from pre-Dec-24 builds that defaulted to local testnet:
+  // testnet is no longer surfaced in the UI, so it must not shadow the mainnet default.
+  if (saved.preset === 'local-testnet') {
+    return { ...MAINNET_OFFCHAIN_PRESET }
+  }
   const merged: QKeepNetworkSettings = {
     ...MAINNET_OFFCHAIN_PRESET,
     ...saved,

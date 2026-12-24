@@ -155,17 +155,6 @@ export function HeirClaimStandaloneApp() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleSelectPreset('local-testnet')}
-                  className={`rounded px-2 py-0.5 font-medium transition ${
-                    presetChoice === 'local-testnet'
-                      ? 'bg-emerald-600/25 text-emerald-300 ring-1 ring-emerald-500/40'
-                      : 'bg-slate-800 text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  Local Testnet
-                </button>
-                <button
-                  type="button"
                   onClick={() => handleSelectPreset('custom')}
                   className={`rounded px-2 py-0.5 font-medium transition ${
                     presetChoice === 'custom'
