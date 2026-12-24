@@ -141,7 +141,7 @@ export function HeirClaimTab({
           settings,
         })
         setTxBanner({
-          label: 'Off-Chain Claim Initiated (0 Qu — Challenge Window Open)',
+          label: 'Claim Initiated (0 Qu — Challenge Window Open)',
           txId: res.receipt.txId,
         })
       } else {
@@ -178,7 +178,7 @@ export function HeirClaimTab({
           settings,
         })
         setTxBanner({
-          label: `Swept ${formatQu(res.sweptAmountQu)} to Heir (0% Off-Chain Fee)`,
+          label: `Swept ${formatQu(res.sweptAmountQu)} to Heir (0% Fee)`,
           txId: res.receipt.txId,
         })
       } else {
@@ -229,7 +229,7 @@ export function HeirClaimTab({
           </div>
           {parsedKit && (
             <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[9px] text-emerald-300">
-              {isOffchainKit ? 'OFF-CHAIN KIT' : `SC #${parsedKit.kit.contractIndex}`}
+              {isOffchainKit ? 'MAINNET KIT' : `SC #${parsedKit.kit.contractIndex}`}
             </span>
           )}
         </div>
@@ -330,7 +330,7 @@ export function HeirClaimTab({
               {!targetVault.found ? (
                 <div className="text-rose-400">
                   {isOffchainKit
-                    ? 'No anchored off-chain vault found on-chain for this principal.'
+                    ? 'No anchored vault found on-chain for this principal.'
                     : 'No vault found on-chain for this principal.'}
                 </div>
               ) : (
@@ -360,7 +360,7 @@ export function HeirClaimTab({
                   <div className="flex justify-between">
                     <span className="text-slate-400">
                       {isOffchainKit
-                        ? 'Net Heir Payout (0% off-chain fee):'
+                        ? 'Net Heir Payout (0% fee):'
                         : 'Net Heir Payout (after 0.25% fee):'}
                     </span>
                     <span className="font-mono font-semibold text-emerald-400">

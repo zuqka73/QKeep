@@ -362,13 +362,13 @@ export function VaultDashboardTab({
         setSavedHeirAddress(pendingKit.beneficiaryIdentity)
         setRedownloadHeirAddress(pendingKit.beneficiaryIdentity)
         setLastTxBanner({
-          label: 'Off-Chain Vault Anchored on Qubic (0 Qu)',
+          label: 'Vault Anchored on Qubic (0 Qu)',
           txId: res.receipt.txId,
         })
         setPendingKit(null)
         await onRefresh()
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Off-chain anchor broadcast failed')
+        setError(err instanceof Error ? err.message : 'Anchor broadcast failed')
       } finally {
         setBusyAction(null)
       }
@@ -512,7 +512,7 @@ export function VaultDashboardTab({
           rebuilt.kit,
         )
         setInfoNotice(
-          `Re-exported off-chain heir kit (${rebuilt.confirmationCode}) from encrypted local vault recovery seal.`,
+          `Re-exported heir kit (${rebuilt.confirmationCode}) from encrypted local vault recovery seal.`,
         )
         return
       }
@@ -590,7 +590,7 @@ export function VaultDashboardTab({
           }),
         ])
         setLastTxBanner({
-          label: 'Off-Chain Beneficiary Rotation Scheduled (0 Qu)',
+          label: 'Beneficiary Rotation Scheduled (0 Qu)',
           txId: res.receipt.txId,
         })
       } else {
@@ -688,7 +688,7 @@ export function VaultDashboardTab({
           label:
             sweepAmount > 0n
               ? `Vault Closed & Swept ${formatQu(sweepAmount)}`
-              : 'Off-Chain Vault Deactivated (0 Qu)',
+              : 'Vault Deactivated (0 Qu)',
           txId: res.receipt.txId,
         })
         setDrawer('none')
@@ -802,7 +802,7 @@ export function VaultDashboardTab({
               onClick={() => void handleRedownloadHeirKit()}
               title={
                 isOffchain
-                  ? 'Re-exports your off-chain recovery kit from your encrypted local keystore seal.'
+                  ? 'Re-exports your recovery kit from your encrypted local keystore seal.'
                   : 'Rebuilds kit from on-chain salt (v0.2).'
               }
               className="flex items-center gap-1 rounded bg-slate-900/80 px-2 py-0.5 text-[10px] text-emerald-300 hover:bg-slate-800 disabled:opacity-50"
@@ -1107,7 +1107,7 @@ export function VaultDashboardTab({
                   <>
                     <p className="text-[10px] text-slate-400">
                       Re-export your active kit from the encrypted recovery seal stored on this
-                      device (salt is never published on-chain in off-chain mode).
+                      device (salt is never published on-chain).
                     </p>
                     <input
                       type="password"
@@ -1199,7 +1199,7 @@ export function VaultDashboardTab({
             <div className="space-y-2 rounded-xl border border-rose-500/40 bg-rose-950/30 p-3">
               <div className="font-semibold text-rose-200">
                 {isOffchain
-                  ? `Close Off-Chain Vault / Sweep Balance (${formatQu(protectedBalanceQu)})`
+                  ? `Close Vault / Sweep Balance (${formatQu(protectedBalanceQu)})`
                   : `Cancel Vault & Withdraw 100% (${formatQu(vault.balanceQu)})`}
               </div>
               <p className="text-[11px] text-rose-300/90">
