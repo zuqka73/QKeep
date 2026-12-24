@@ -63,6 +63,10 @@ interface LocalKitRecoverySecretPayload {
   nudgeEpochs: number
   challengeEpochs: number
   hasKitPassphrase: boolean
+  /** The heir account's own seed ('generate'/'paste-seed' modes). Without it a rebuilt
+   *  kit could initiate+sweep to an address nobody holds the key for — fund burn.
+   *  Stored inside the AES-GCM-sealed payload, same protection as the salt. */
+  heirSeed?: string
 }
 
 export interface OffchainClaimVerificationReport {
@@ -318,6 +322,7 @@ export async function saveEncryptedLocalKitRecovery(params: {
           nudgeEpochs: params.kit.nudgeEpochs,
           challengeEpochs: params.kit.challengeEpochs,
           hasKitPassphrase: params.kit.offchainClaim?.wrapMode === 'passphrase-argon2id',
+          heirSeed: params.kit.heirSeed,
         }
         const plainBytes = utf8ToBytes(JSON.stringify(payload))
         try {
@@ -424,6 +429,7 @@ export async function rebuildOffchainKitFromLocalRecovery(params: {
         graceEpochs: secret.graceEpochs,
         nudgeEpochs: secret.nudgeEpochs,
         challengeEpochs: secret.challengeEpochs,
+        heirSeed: secret.heirSeed,
         source: 'local-regenerate',
         offchainClaim,
       })
