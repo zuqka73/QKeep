@@ -161,9 +161,7 @@ export function App() {
       {/* Top Header */}
       <header className="flex items-center justify-between border-b border-slate-800/90 bg-slate-900/95 px-3.5 py-2.5">
         <div className="flex items-center gap-2">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/30">
-            <Shield className="h-4 w-4" />
-          </div>
+          <img src="icons/icon-128.png" alt="QKeep" className="h-7 w-7 rounded-lg" />
           <div>
             <div className="flex items-center gap-1.5">
               <span className="text-sm font-bold tracking-tight text-white">QKeep</span>
