@@ -1,6 +1,13 @@
-# QKeep v0.1 — Chromium MV3 Browser Extension
+# QKeep — Chromium MV3 Vault & Inheritance Extension for Qubic
 
 **QKeep** is a non-custodial self-custody recovery and inheritance vault for Qubic (`~/qkeep/QKeep.h`). This repository contains the standalone **Chromium Manifest V3** extension (`QKEEP_SPEC.md` §12): local Argon2id + AES-256-GCM seed vault, `chrome.alarms` background deadline monitor, `chrome.notifications` alerts when the popup is closed, one-click feeless (`0 Qu`) `heartbeat` signing, `Heir_Recovery_Kit.json` commit-reveal generation, and full `QKeep.h` binary procedure/query support.
+
+> **Status (Dec 2026):** Live on **Qubic mainnet, off-chain mode** (default + enforced). Full
+> vault lifecycle proven with real funds on mainnet: anchor → heartbeat → heir funding → claim
+> window → sweep. Human-readable timer units (days/months/years over on-chain epochs),
+> seed re-import with full per-identity cache isolation, and heir-kit re-download after
+> re-import are shipped. Version: see `package.json` (the extension card in
+> `edge://extensions` / `chrome://extensions` shows the loaded build — verify after updates).
 
 ---
 
@@ -50,9 +57,9 @@ qkeep-extension/
 │   │       ├── client.ts             # Bob JSON-RPC (/qubic) + Live REST (/live/v1/*) + Archive Query V1 (/query/v1/*)
 │   │       └── rpc-helpers.ts        # Tx ID & address helpers
 │   ├── popup/
-│   │   ├── App.tsx                   # Main popup container, OFF-CHAIN / SC # pill, guest Heir Mode, tab router
+│   │   ├── App.tsx                   # Main popup container, mode pill, guest Heir Mode, tab router, seed re-import (full identity wipe)
 │   │   ├── OnboardingView.tsx        # Target tier selector, new/raw seed, Qubic.NET.Wallet import, Heir Mode entry
-│   │   ├── VaultDashboardTab.tsx     # Countdown ring, 1-click feeless Heartbeat/Veto, Anchor setup, Manage & Sweep
+│   │   ├── VaultDashboardTab.tsx     # Countdown ring, 1-click feeless Heartbeat/Veto, Anchor setup, human-duration timer units, heir funding, Manage & Sweep
 │   │   ├── HeirClaimTab.tsx          # Auto-detecting Off-Chain & Contract Recovery Kit verifier + 2-step claim
 │   │   └── SettingsTab.tsx           # Mainnet Off-Chain / Local Testnet / Mainnet Contract presets & cold-start rescan
 │   └── __tests__/
@@ -106,8 +113,9 @@ npm run build
 4. Click **Load unpacked** and select `/home/zuqka/qkeep-extension/dist`.
 5. Pin **QKeep — Qubic Recovery & Inheritance Vault** to your browser toolbar.
 
-### Connecting to Local AIO Testnet (`:50420/qubic`, Contract Index `30`)
-By default, QKeep boots on the **Local Testnet** preset:
+### Connecting to Local AIO Testnet (developer, opt-in; `:50420/qubic`, Contract Index `30`)
+QKeep boots on the **Mainnet Off-Chain** preset by default (and re-enforces it on every load
+while the contract tier is hidden). For local development against an AIO testnet:
 - **Primary RPC:** `http://127.0.0.1:50420/qubic` (Bob JSON-RPC 2.0)
 - **Fallback RPCs:** `http://127.0.0.1:41841` (`core-lite` `/live/v1/*` REST), `http://127.0.0.1:40420/qubic`
 - **Contract Index:** `30`
@@ -118,8 +126,12 @@ By default, QKeep boots on the **Local Testnet** preset:
   4. In **My Vault**, enter a deposit (`>= 100,000,000 Qu`) and a 60-char heir address, click **1. Generate & Download Heir_Recovery_Kit.json**, then click **2. Sign & Create QKeep Vault**.
   5. Once the tick lands (~2–6s), click **Refresh**: the countdown ring turns **ALIVE** and **I'm Alive — Send Heartbeat (Feeless)** broadcasts a 0-Qu `heartbeat` transaction in one click.
 
+> **Fund before you anchor:** the anchor is a 0-Qu self-transfer, and Qubic never includes
+> zero-balance transactions — the vault address must hold at least ~1 Qu (plus any deposit)
+> *before* the anchor confirms, or the anchor tx simply never lands.
+
 ### Connecting to Qubic Mainnet (`https://rpc.qubic.org`)
-1. **Live Today — Mainnet Off-Chain Mode (Recommended):** Open the QKeep popup -> **Network** tab (or select **Mainnet Off-Chain** directly on onboarding) -> click **Mainnet Off-Chain** (`https://rpc.qubic.org`, zero smart-contract dependency) and click **Save Network Settings**.
+1. **Live Today — Mainnet Off-Chain Mode (default):** Open the QKeep popup -> **Network** tab (or select **Mainnet Off-Chain** directly on onboarding) -> click **Mainnet Off-Chain** (`https://rpc.qubic.org`, zero smart-contract dependency) and click **Save Network Settings**.
 2. **Dormant Enforced Tier — Mainnet Smart Contract (`SC #32+`):** Once `QKeep.h` is voted onto mainnet (note: mainnet index `#30` is occupied by `QTREAT`), select **Mainnet Contract**, enter the deployed QKeep contract index (`32+`), and click **Save Network Settings**.
 
 ---
@@ -181,7 +193,7 @@ To create a store-ready `.zip` archive from `dist/`:
 
 ```bash
 npm run build
-cd dist && zip -r ../qkeep-extension-v0.1.0.zip . && cd ..
+cd dist && zip -r ../qkeep-extension-v$(node -p "require('./package.json').version").zip . && cd ..
 ```
 
 - **No Remote Code / Strict MV3 CSP:** All cryptography (`@qubic-labs/core`, `@qubic-labs/schnorrq`, `@noble/hashes/argon2`, `tweetnacl`) is bundled locally into `dist/assets/` under `script-src 'self'; object-src 'self'` (no CDN scripts, no `eval`, no `'wasm-unsafe-eval'`).
