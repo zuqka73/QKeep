@@ -51,7 +51,7 @@ tier trades that for zero deployment.
 (hence the fund-before-anchor rule), and archive history is retained indefinitely for the
 anchor scan.
 
-## Known limitations / audit focus areas
+## Known limitations / review focus areas
 
 1. Bearer-kit early-claim window (above) — the core trust delta vs contract mode.
 2. Keystore ciphertext lives in browser profile storage; a compromised browser profile can
@@ -70,5 +70,5 @@ anchor scan.
   stale-config migration.
 - Live-chain E2E (env-gated, skipped without a funded identity): full anchor→claim lifecycle
   against mainnet RPC with real Qu.
-- Independent cross-check: full-tree audit pass (Gemini neon-high via agy, Dec 24) — findings
+- Independent cross-check: full-tree review pass (Dec 24) — findings
   verified against source and fixed where real.

@@ -8,3 +8,14 @@ ref/
 
 # Live E2E test artifacts (seeds + kits, throwaway keys)
 test-artifacts/
+
+# internal review/audit artifacts — never public
+agy_*
+*BRIEF*.md
+answer_*
+PROMPT_R9.md
+*AUDIT_ANSWER*.md
+*REVIEW_ANSWER*.md
+CARBON_HOWTO_REVIEW.md
+REVIEW_NOTES.md
+offchain_carbon_*
