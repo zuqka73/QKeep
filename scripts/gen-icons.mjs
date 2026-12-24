@@ -79,7 +79,7 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)))
-const BRAND_DIR = join(repoRoot, 'brand', 'B4-qubic-ecg-small')
+const BRAND_DIR = join(repoRoot, 'brand', 'qkeep-generic')
 const OUT_DIR = join(repoRoot, 'public', 'icons')
 mkdirSync(OUT_DIR, { recursive: true })
 

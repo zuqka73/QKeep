@@ -1,7 +1,7 @@
 {
   "name": "qkeep-extension",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "QKeep v0.1 — Recovery & Inheritance Vault for Qubic (Chromium MV3 Extension)",
   "type": "module",
   "scripts": {
