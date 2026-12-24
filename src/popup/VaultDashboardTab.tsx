@@ -37,13 +37,13 @@ import {
 } from '../lib/qkeep/constants'
 
 // Timer unit conversion: 1 Qubic epoch = 168h = 7d; months/years approximated at 30/365d.
-type TimerUnit = 'hours' | 'days' | 'months' | 'years'
-const TIMER_UNITS: TimerUnit[] = ['hours', 'days', 'months', 'years']
+type TimerUnit = 'hour' | 'day' | 'month' | 'year'
+const TIMER_UNITS: TimerUnit[] = ['hour', 'day', 'month', 'year']
 const UNIT_TO_EPOCHS: Record<TimerUnit, number> = {
-  hours: 1 / 168,
-  days: 1 / 7,
-  months: 30 / 7,
-  years: 365 / 7,
+  hour: 1 / 168,
+  day: 1 / 7,
+  month: 30 / 7,
+  year: 365 / 7,
 }
 function clampEpochs(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min
@@ -158,9 +158,9 @@ export function VaultDashboardTab({
   const [nudgeEpochs, setNudgeEpochs] = useState(DEFAULT_NUDGE_EPOCHS)
   const [challengeEpochs, setChallengeEpochs] = useState(DEFAULT_CHALLENGE_EPOCHS)
   const [timerUnits, setTimerUnits] = useState<Record<'grace' | 'nudge' | 'challenge', TimerUnit>>({
-    grace: 'days',
-    nudge: 'days',
-    challenge: 'days',
+    grace: 'day',
+    nudge: 'day',
+    challenge: 'day',
   })
   const [principalTelegram, setPrincipalTelegram] = useState('')
   const [principalEmail, setPrincipalEmail] = useState('')
