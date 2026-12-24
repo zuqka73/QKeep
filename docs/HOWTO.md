@@ -292,6 +292,27 @@ unlock, heartbeat — vault is ALIVE again, heirs get no power.
 > **Heads-up for tinkerers:** a heartbeat *pushes the claim window back*. If you're testing
 > a "what happens when I die" scenario, don't heartbeat after starting the clock.
 
+### If your PC was just off for days
+
+Nothing breaks, and there's nothing to manually "update" when you fire it back up:
+
+- **The chain doesn't care about your PC.** Grace, nudge, and claim timers advance
+  on-chain whether the extension is open or not. Being offline just means no heartbeats
+  during that time — the countdown (§4 above) kept running without you.
+- **Boot up → open the popup → it re-syncs on its own.** The extension re-reads the
+  current tick and chain state, re-verifies your on-chain anchor history, and recomputes
+  every deadline — the dashboard you see is the chain's present truth. There is no local
+  database to migrate and no sync server to catch up with.
+- **You'll be asked for your passphrase again** — the session cache clears whenever the
+  browser fully quits (§3). Normal, one entry, then cached for the session.
+- **Gone longer than grace + nudge?** You'll come back to a `NUDGING`/`DUE!` badge — and
+  if your heir initiated a claim while you were away, a `VETO` badge. One click of
+  **I'm Alive** pushes the schedule back and vetoes a claim in progress (§4).
+- **Anything looks stale?** Network tab → **Force Cold-Start Chain Rescan** (§7) rebuilds
+  the full vault state from on-chain history.
+- The toolbar badge and desktop reminders (~15 min cycle) only run while the browser is
+  open — they're a convenience, never the source of truth.
+
 ---
 
 ## 5. Your heir's side
