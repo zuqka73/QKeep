@@ -136,6 +136,9 @@ describe('Off-Chain Transactions, Kit Key-Wrapping (Q5) & Heir Claim / Veto Guar
     expect(rebuilt.kit.commitHashHex).toBe(bearerKit.commitHashHex)
     expect(rebuilt.kit.saltHex).toBe(bearerKit.saltHex)
     expect(rebuilt.kit.source).toBe('local-regenerate')
+    // Regression (review F-02): a rebuilt kit must preserve the heir account — without
+    // heirSeed, initiate+sweep would send 100% of Qu to an address nobody holds a key for.
+    expect(rebuilt.kit.heirSeed).toBe(HEIR_SEED)
   })
 
   it('supports 0-Qu setup checklist floor in offchain mode while keeping 100M-Qu floor in contract mode', () => {
