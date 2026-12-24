@@ -16,7 +16,7 @@ import { QKEEP_OFFCHAIN_INPUT_TYPE } from '../lib/qkeep/offchain-types'
 import { MAINNET_OFFCHAIN_PRESET, QKeepRpcClient } from '../lib/rpc/client'
 
 const LIVE_ANCHOR_ENABLED = process.env.QKEEP_LIVE_ANCHOR === '1'
-const TEST_VAULT_SEED = 'xdcfinoyaftbztxgqdkhieiegcisbkgmpwtlwlmldhtvymjlttixiqk'
+const TEST_VAULT_SEED = (process.env.QKEEP_TEST_VAULT_SEED ?? '')
 const TEST_VAULT_IDENTITY = 'GOMLQUAXTBIGOGWIBZLOCDSPEEIDVMSEHUJCUGTMFGTJXZLULUYBYDVDCFNH'
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))

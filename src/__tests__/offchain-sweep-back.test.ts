@@ -12,7 +12,7 @@ import {
 import { MAINNET_OFFCHAIN_PRESET, QKeepRpcClient } from '../lib/rpc/client'
 
 const SWEEP_ENABLED = process.env.QKEEP_SWEEP === '1'
-const VAULT_SEED = 'xdcfinoyaftbztxgqdkhieiegcisbkgmpwtlwlmldhtvymjlttixiqk'
+const VAULT_SEED = (process.env.QKEEP_TEST_VAULT_SEED ?? '')
 const VAULT_IDENTITY = 'GOMLQUAXTBIGOGWIBZLOCDSPEEIDVMSEHUJCUGTMFGTJXZLULUYBYDVDCFNH'
 // Originating wallet (source of the 2026-12-23 funding transfer)
 const RETURN_IDENTITY = 'MCPZMIXIQSTIXFHMPLKLICAYMSLCIGUUBZGKNSXASFCXLKQSILOEJENGGUIJ'

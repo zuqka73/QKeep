@@ -76,6 +76,10 @@ export function HeirClaimTab({
       const verified = parseAndVerifyHeirRecoveryKit(rawJson)
       if (verified.kit.vaultMode === 'contract' && !SHOW_SC_CUSTODY_MODE) {
         setError('This kit was created for Smart Contract custody mode, which is not active in this build.')
+        // Clear any vault inspected under a PREVIOUS kit — a stale targetVault sharing the
+        // commit hash would leave claim buttons live for a rejected contract kit.
+        setTargetVault(null)
+        setOffchainReport(null)
         setBusy(null)
         return
       }
@@ -227,7 +231,7 @@ export function HeirClaimTab({
             <KeyRound className="h-4 w-4" />
             <span>Beneficiary Commit-Reveal Claim Portal</span>
           </div>
-          {parsedKit && (
+          {parsedKit && isOffchainKit && (
             <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[9px] text-emerald-300">
               {isOffchainKit ? 'MAINNET KIT' : `SC #${parsedKit.kit.contractIndex}`}
             </span>
@@ -285,7 +289,7 @@ export function HeirClaimTab({
         </button>
       </div>
 
-      {parsedKit && (
+      {parsedKit && isOffchainKit && (
         <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-900/90 p-3 text-[11px]">
           <div className="flex items-center justify-between">
             <span className="font-semibold text-slate-200">K12 Preimage Verification</span>

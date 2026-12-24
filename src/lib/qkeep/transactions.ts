@@ -183,7 +183,8 @@ export async function submitDepositTx(params: {
 /**
  * Plain principal -> arbitrary-address transfer. Used to top up a fresh heir
  * address with a small balance: the inclusion rule requires source balance > 0
- * for a 0-Qu tx, and the heir's claim-initiate anchor is exactly that.
+ * for any 0-Qu tx the heir address itself later broadcasts. (The claim-initiate
+ * is signed by the vault key and does not need this.)
  */
 export async function submitHeirFundingTx(params: {
   passphrase?: string

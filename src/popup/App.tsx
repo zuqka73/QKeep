@@ -9,7 +9,7 @@ import {
 } from '../lib/keystore/vault-keystore'
 import { type DecodedProtocolStats } from '../lib/qkeep/codec'
 import { type VaultView } from '../lib/qkeep/offchain-types'
-import { createVaultViewProvider } from '../lib/qkeep/vault-provider'
+import { createVaultViewProvider, type VaultViewSnapshot } from '../lib/qkeep/vault-provider'
 import {
   MAINNET_OFFCHAIN_PRESET,
   loadNetworkSettings,
@@ -42,6 +42,7 @@ export function App() {
   const [currentEpochInitialTick, setCurrentEpochInitialTick] = useState<number | undefined>(
     undefined,
   )
+  const [epochIntervals, setEpochIntervals] = useState<VaultViewSnapshot['intervals']>(undefined)
   const [rpcOnline, setRpcOnline] = useState<boolean | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [copiedId, setCopiedId] = useState(false)
@@ -61,6 +62,7 @@ export function App() {
       if (!meta) {
         try {
           const tickSnap = await rpc.getTickSnapshot()
+          if (syncSeqRef.current !== seq) return // stale — identity changed mid-flight
           setCurrentTick(tickSnap.tick)
           if (tickSnap.epoch > 0) setCurrentEpoch(tickSnap.epoch)
           setCurrentEpochInitialTick(tickSnap.initialTick)
@@ -82,6 +84,7 @@ export function App() {
         if (snap.currentEpoch > 0) setCurrentEpoch(snap.currentEpoch)
         if (snap.currentTick > 0) setCurrentTick(snap.currentTick)
         setCurrentEpochInitialTick(snap.currentEpochInitialTick)
+        setEpochIntervals(snap.intervals)
         setRpcOnline(true)
 
         if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
@@ -305,6 +308,7 @@ export function App() {
                   currentEpoch={currentEpoch}
                   currentTick={currentTick}
                   currentEpochInitialTick={currentEpochInitialTick}
+                  epochIntervals={epochIntervals}
                   vault={vault}
                   protocolStats={protocolStats}
                   settings={settings}
@@ -354,8 +358,8 @@ export function App() {
                   setSettings(next)
                   await syncChainState(keystoreMeta, next)
                 }}
-                onKeystoreCleared={() => {
-                  void wipeActiveIdentityState()
+                onKeystoreCleared={async () => {
+                  await wipeActiveIdentityState()
                   setKeystoreMeta(null)
                   setGuestHeirMode(false)
                   setSessionPassphrase('')

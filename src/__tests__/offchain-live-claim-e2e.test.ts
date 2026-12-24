@@ -26,7 +26,7 @@ import { MAINNET_OFFCHAIN_PRESET, QKeepRpcClient } from '../lib/rpc/client'
 const ENABLED = process.env.QKEEP_CLAIM_E2E === '1'
 // GOMLQU test-float vault (Sazan-funded). The claim E2E self-funds the target
 // vault with 100 units when empty, so the whole lifecycle is rerunnable.
-const FUNDED_VAULT_SEED = 'xdcfinoyaftbztxgqdkhieiegcisbkgmpwtlwlmldhtvymjlttixiqk'
+const FUNDED_VAULT_SEED = (process.env.QKEEP_TEST_VAULT_SEED ?? '')
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 describe.skipIf(!ENABLED)('Live mainnet: real-money claim lifecycle', () => {

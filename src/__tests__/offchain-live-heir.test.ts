@@ -32,7 +32,7 @@ import { MAINNET_OFFCHAIN_PRESET, QKeepRpcClient } from '../lib/rpc/client'
 const LIVE_HEIR_ENABLED = process.env.QKEEP_LIVE_HEIR === '1'
 // Funded test vault (holds 1,000,000 Qu = 0.01 QU; Sazan 2026-12-23) —
 // funds the fresh heir-test vault. All API amounts are raw base units.
-const FUNDED_VAULT_SEED = 'xdcfinoyaftbztxgqdkhieiegcisbkgmpwtlwlmldhtvymjlttixiqk'
+const FUNDED_VAULT_SEED = (process.env.QKEEP_TEST_VAULT_SEED ?? '')
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 

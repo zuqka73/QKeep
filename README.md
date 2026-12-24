@@ -1,6 +1,6 @@
 # QKeep — Chromium MV3 Vault & Inheritance Extension for Qubic
 
-**QKeep** is a non-custodial self-custody recovery and inheritance vault for Qubic (`~/qkeep/QKeep.h`). This repository contains the standalone **Chromium Manifest V3** extension (`QKEEP_SPEC.md` §12): local Argon2id + AES-256-GCM seed vault, `chrome.alarms` background deadline monitor, `chrome.notifications` alerts when the popup is closed, one-click feeless (`0 Qu`) `heartbeat` signing, `Heir_Recovery_Kit.json` commit-reveal generation, and full `QKeep.h` binary procedure/query support.
+**QKeep** is a non-custodial self-custody recovery and inheritance vault for Qubic (vendor spec `QKeep.h`). This repository contains the standalone **Chromium Manifest V3** extension (internal spec §12): local Argon2id + AES-256-GCM seed vault, `chrome.alarms` background deadline monitor, `chrome.notifications` alerts when the popup is closed, one-click feeless (`0 Qu`) `heartbeat` signing, `Heir_Recovery_Kit.json` commit-reveal generation, and full `QKeep.h` binary procedure/query support.
 
 > **Status (Dec 2026):** Live on **Qubic mainnet, off-chain mode** (default + enforced). Full
 > vault lifecycle proven with real funds on mainnet: anchor → heartbeat → heir funding → claim
@@ -81,7 +81,7 @@ qkeep-extension/
 ## Build & Test
 
 ```bash
-# Run full Vitest suite (includes mandatory TESTING.md §2 golden K12 acceptance gate)
+# Run full Vitest suite (includes golden K12 acceptance gate (parity with qubic/core C++))
 npm test
 
 # Strict TypeScript check
@@ -91,7 +91,7 @@ npm run typecheck
 npm run build
 ```
 
-### Golden K12 Commit-Reveal Acceptance Vector (`TESTING.md` §2)
+### Golden K12 Commit-Reveal Acceptance Vector
 `src/__tests__/k12-golden.test.ts` asserts exact parity with `qubic/core`'s C++ `KangarooTwelve`:
 - Domain tag (`16B`): `QKEEP-HEIR-V1-01`
 - Principal (`32B`): LE `uint64[4]` `{1, 2, 3, 4}`
@@ -110,12 +110,13 @@ npm run build
    ```
 2. Open `chrome://extensions` (or `brave://extensions` / `edge://extensions`).
 3. Toggle **Developer mode** ON (top-right corner).
-4. Click **Load unpacked** and select `/home/zuqka/qkeep-extension/dist`.
+4. Click **Load unpacked** and select the built `dist/` folder.
 5. Pin **QKeep — Qubic Recovery & Inheritance Vault** to your browser toolbar.
 
 ### Connecting to Local AIO Testnet (developer, opt-in; `:50420/qubic`, Contract Index `30`)
 QKeep boots on the **Mainnet Off-Chain** preset by default (and re-enforces it on every load
-while the contract tier is hidden). For local development against an AIO testnet:
+while the contract tier is hidden behind `SHOW_SC_CUSTODY_MODE = false` in
+`src/lib/qkeep/constants.ts`). For local development against an AIO testnet:
 - **Primary RPC:** `http://127.0.0.1:50420/qubic` (Bob JSON-RPC 2.0)
 - **Fallback RPCs:** `http://127.0.0.1:41841` (`core-lite` `/live/v1/*` REST), `http://127.0.0.1:40420/qubic`
 - **Contract Index:** `30`
@@ -193,7 +194,7 @@ To create a store-ready `.zip` archive from `dist/`:
 
 ```bash
 npm run build
-cd dist && zip -r ../qkeep-extension-v$(node -p "require('./package.json').version").zip . && cd ..
+cd dist && zip -r ../qkeep-extension-v$(node -p "require('../package.json').version").zip . && cd ..
 ```
 
 - **No Remote Code / Strict MV3 CSP:** All cryptography (`@qubic-labs/core`, `@qubic-labs/schnorrq`, `@noble/hashes/argon2`, `tweetnacl`) is bundled locally into `dist/assets/` under `script-src 'self'; object-src 'self'` (no CDN scripts, no `eval`, no `'wasm-unsafe-eval'`).
@@ -201,7 +202,7 @@ cd dist && zip -r ../qkeep-extension-v$(node -p "require('./package.json').versi
   - `storage`: Stores only the Argon2id + AES-256-GCM encrypted keystore ciphertext, network RPC settings, and cached vault deadline state in `chrome.storage.local`.
   - `alarms`: Schedules the 15-minute MV3 background service worker wakeup (`qkeep-vault-monitor`) to check on-chain vault grace deadlines when the popup is closed.
   - `notifications`: Alerts the vault owner on desktop when remaining grace time drops to `<= 7d`, `<= 72h`, `STATE_NUDGING`, or `STATE_CLAIMABLE` (emergency veto window).
-  - `host_permissions`: Required for direct JSON-RPC / REST calls to `https://rpc.qubic.org/*`, localhost devnets (`http://127.0.0.1/*`), and user-configured custom Qubic RPC nodes. For a locked-down mainnet-only Chrome Web Store listing, narrow `host_permissions` in `manifest.config.ts` to `["https://rpc.qubic.org/*"]` (plus any official backup RPC domains) to qualify for expedited review.
+  - `host_permissions`: Required for direct JSON-RPC / REST calls to `https://rpc.qubic.org/*`, localhost devnets (`http://127.0.0.1/*`), and user-configured custom Qubic RPC nodes. The shipped manifest currently includes `https://api.qubic.org/*`, `http://localhost/*`, and wildcard `https://*/*` / `http://*/*` entries (custom-node support); for a locked-down mainnet-only Chrome Web Store listing, narrow `host_permissions` in `manifest.config.ts` to explicit endpoints (`https://rpc.qubic.org/*` plus any official backup RPC domains) to qualify for expedited review.
 
 ---
 

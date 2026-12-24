@@ -137,6 +137,6 @@ describe('MV3 Background Worker Off-Chain Mode Polling & Balance Drain Alert', (
     const snap2 = await pollVaultAndSyncBadge()
     expect(snap2.urgency).toBe('critical')
     expect(snap2.badgeText).toBe('ALRT')
-    expect(snap2.headline).toBe('VAULT BALANCE DRAINED')
+    expect(snap2.headline).toBe('VAULT BALANCE DROPPED')
   })
 })

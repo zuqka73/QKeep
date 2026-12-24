@@ -8,7 +8,7 @@ import { QKEEP_OFFCHAIN_INPUT_TYPE } from '../lib/qkeep/offchain-types'
 import { MAINNET_OFFCHAIN_PRESET, QKeepRpcClient } from '../lib/rpc/client'
 
 const ENABLED = process.env.QKEEP_ZEROBAL === '1'
-const VAULT_SEED = 'xdcfinoyaftbztxgqdkhieiegcisbkgmpwtlwlmldhtvymjlttixiqk'
+const VAULT_SEED = (process.env.QKEEP_TEST_VAULT_SEED ?? '')
 const VAULT_IDENTITY = 'GOMLQUAXTBIGOGWIBZLOCDSPEEIDVMSEHUJCUGTMFGTJXZLULUYBYDVDCFNH'
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
