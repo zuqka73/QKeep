@@ -6,6 +6,7 @@ import {
   addressToPublicKey32,
   buildAndSignQubicTransaction,
   contractIndexToPublicKey32,
+  isValidQubicAddress,
   type SignedQubicTxResult,
 } from '../crypto/qubic-keys'
 import { type KeyValueStorage } from '../keystore/storage'
@@ -177,6 +178,44 @@ export async function submitDepositTx(params: {
     inputBytes: encodeDepositInput(),
     amountQu: params.depositAmountQu,
   })
+}
+
+/**
+ * Plain principal -> arbitrary-address transfer. Used to top up a fresh heir
+ * address with a small balance: the inclusion rule requires source balance > 0
+ * for a 0-Qu tx, and the heir's claim-initiate anchor is exactly that.
+ */
+export async function submitHeirFundingTx(params: {
+  passphrase?: string
+  rpc: QKeepRpcClient
+  settings: QKeepNetworkSettings
+  destinationIdentity: string
+  amountQu: bigint
+  explicitTick?: number
+  storage?: KeyValueStorage
+}): Promise<SubmittedQKeepTx> {
+  if (params.amountQu <= 0n) {
+    throw new RangeError('Funding amount must be > 0 Qu')
+  }
+  if (!isValidQubicAddress(params.destinationIdentity)) {
+    throw new RangeError('Invalid heir address')
+  }
+  const targetTick = await resolveTargetTick(params.rpc, params.settings, params.explicitTick)
+  const signed = await withUnlockedSeedOrSession(
+    params.passphrase,
+    (seedInput) =>
+      buildAndSignQubicTransaction({
+        seedInput,
+        destinationPublicKey32: addressToPublicKey32(params.destinationIdentity),
+        amount: params.amountQu,
+        tick: targetTick,
+        inputType: 0,
+        inputBytes: new Uint8Array(0),
+      }),
+    params.storage,
+  )
+  const receipt = await params.rpc.broadcastTransaction(signed.signedTx)
+  return { signed, receipt, procedureName: 'heirFunding' }
 }
 
 export async function submitExtendGraceTx(params: {

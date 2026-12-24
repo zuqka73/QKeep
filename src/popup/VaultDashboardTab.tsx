@@ -29,11 +29,36 @@ import {
   DEFAULT_CHALLENGE_EPOCHS,
   DEFAULT_GRACE_EPOCHS,
   DEFAULT_NUDGE_EPOCHS,
+  formatEpochsAsDuration,
   formatQu,
   MIN_VAULT_DEPOSIT_QU,
   VAULT_STATE_LABELS,
   VaultState,
 } from '../lib/qkeep/constants'
+
+// Timer unit conversion: 1 Qubic epoch = 168h = 7d; months/years approximated at 30/365d.
+type TimerUnit = 'hours' | 'days' | 'months' | 'years'
+const TIMER_UNITS: TimerUnit[] = ['hours', 'days', 'months', 'years']
+const UNIT_TO_EPOCHS: Record<TimerUnit, number> = {
+  hours: 1 / 168,
+  days: 1 / 7,
+  months: 30 / 7,
+  years: 365 / 7,
+}
+function clampEpochs(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min
+  return Math.min(max, Math.max(min, Math.round(value)))
+}
+function epochsToUnitValue(epochs: number, unit: TimerUnit): number {
+  const v = epochs / UNIT_TO_EPOCHS[unit]
+  return v >= 10 ? Math.round(v) : Math.round(v * 10) / 10
+}
+function unitBoundaryLabel(unit: TimerUnit, epochs: number): string {
+  const v = epochs / UNIT_TO_EPOCHS[unit]
+  const rounded = v >= 10 ? Math.round(v) : Math.round(v * 10) / 10
+  return `${rounded} ${unit}${rounded === 1 ? '' : 's'}`
+}
+
 import {
   loadLocalVaultUxMeta,
   saveLocalVaultUxMeta,
@@ -65,6 +90,7 @@ import {
   submitDepositTx,
   submitExtendGraceTx,
   submitHeartbeatTx,
+  submitHeirFundingTx,
   submitTriggerNudgeTx,
   submitUpdateBeneficiaryTx,
 } from '../lib/qkeep/transactions'
@@ -114,6 +140,7 @@ export function VaultDashboardTab({
   const [passphraseInput, setPassphraseInput] = useState(sessionPassphrase)
   const [unlocking, setUnlocking] = useState(false)
   const [busyAction, setBusyAction] = useState<string | null>(null)
+  const [heirFundingAmount, setHeirFundingAmount] = useState('100')
   const [lastTxBanner, setLastTxBanner] = useState<{ label: string; txId: string } | null>(null)
   const [infoNotice, setInfoNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -130,6 +157,11 @@ export function VaultDashboardTab({
   const [graceEpochs, setGraceEpochs] = useState(DEFAULT_GRACE_EPOCHS)
   const [nudgeEpochs, setNudgeEpochs] = useState(DEFAULT_NUDGE_EPOCHS)
   const [challengeEpochs, setChallengeEpochs] = useState(DEFAULT_CHALLENGE_EPOCHS)
+  const [timerUnits, setTimerUnits] = useState<Record<'grace' | 'nudge' | 'challenge', TimerUnit>>({
+    grace: 'days',
+    nudge: 'days',
+    challenge: 'days',
+  })
   const [principalTelegram, setPrincipalTelegram] = useState('')
   const [principalEmail, setPrincipalEmail] = useState('')
   const [heirTelegram, setHeirTelegram] = useState('')
@@ -307,6 +339,41 @@ export function VaultDashboardTab({
       await onRefresh()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Heartbeat failed')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function handleFundHeir() {
+    if (!pendingKit) return
+    let amount: bigint
+    try {
+      amount = BigInt(heirFundingAmount.replace(/[,\s_]/g, '') || '0')
+    } catch {
+      setError('Invalid funding amount.')
+      return
+    }
+    if (amount <= 0n) {
+      setError('Funding amount must be > 0 Qu.')
+      return
+    }
+    setBusyAction('fundHeir')
+    try {
+      const passphrase = requirePassphrase()
+      const res = await submitHeirFundingTx({
+        passphrase,
+        rpc,
+        settings,
+        destinationIdentity: pendingKit.beneficiaryIdentity,
+        amountQu: amount,
+      })
+      setLastTxBanner({
+        label: `Heir address funded (${formatQu(amount)})`,
+        txId: res.receipt.txId,
+      })
+      await onRefresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Heir funding failed')
     } finally {
       setBusyAction(null)
     }
@@ -912,6 +979,9 @@ export function VaultDashboardTab({
                 <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-slate-400">
                   <span>
                     Claim Open: {formatEpochWithDate(vault.claimOpenEpoch, currentEpoch)}
+                    {vault.claimOpenEpoch > currentEpoch
+                      ? ` (in ${formatEpochsAsDuration(vault.claimOpenEpoch - currentEpoch)})`
+                      : ''}
                   </span>
                   <span
                     title={`Warning lights ${vault.nudgeCount}/3 — automatic check-in reminders sent after grace deadline`}
@@ -1341,54 +1411,57 @@ export function VaultDashboardTab({
                 </div>
               )}
 
-              {/* Timers */}
-              <div className="grid grid-cols-3 gap-2">
-                <div>
-                  <label className="block text-[10px] text-slate-400">Grace (2-52 ep)</label>
-                  <input
-                    type="number"
-                    min={2}
-                    max={52}
-                    value={graceEpochs}
-                    onChange={(e) => {
-                      setGraceEpochs(Number(e.target.value))
-                      setPendingKit(null)
-                    }}
-                    className="mt-0.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-slate-100"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] text-slate-400">Nudge (1-12 ep)</label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={12}
-                    value={nudgeEpochs}
-                    onChange={(e) => {
-                      setNudgeEpochs(Number(e.target.value))
-                      setPendingKit(null)
-                    }}
-                    className="mt-0.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-slate-100"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] text-slate-400">Challenge (1-12)</label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={12}
-                    value={challengeEpochs}
-                    onChange={(e) => {
-                      setChallengeEpochs(Number(e.target.value))
-                      setPendingKit(null)
-                    }}
-                    className="mt-0.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-slate-100"
-                  />
-                </div>
+              {/* Timers — human units, stored as epochs on-chain */}
+              <div className="space-y-1.5">
+                {(
+                  [
+                    { key: 'grace' as const, label: 'Grace', min: 2, max: 52, value: graceEpochs, setValue: setGraceEpochs },
+                    { key: 'nudge' as const, label: 'Nudge', min: 1, max: 12, value: nudgeEpochs, setValue: setNudgeEpochs },
+                    { key: 'challenge' as const, label: 'Challenge', min: 1, max: 12, value: challengeEpochs, setValue: setChallengeEpochs },
+                  ] as const
+                ).map((t) => {
+                  const unit = timerUnits[t.key]
+                  return (
+                    <div key={t.key} className="rounded-lg border border-slate-800 bg-slate-950/60 p-2">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <label className="text-[10px] font-medium text-slate-300">{t.label}</label>
+                        <span className="text-[9px] text-slate-500">
+                          {unitBoundaryLabel(unit, t.min)} – {unitBoundaryLabel(unit, t.max)}
+                        </span>
+                      </div>
+                      <div className="mt-1 flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min={0}
+                          value={epochsToUnitValue(t.value, unit)}
+                          onChange={(e) => {
+                            const raw = parseFloat(e.target.value)
+                            t.setValue(clampEpochs(raw * UNIT_TO_EPOCHS[unit], t.min, t.max))
+                            setPendingKit(null)
+                          }}
+                          className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-slate-100"
+                        />
+                        <select
+                          value={unit}
+                          onChange={(e) => setTimerUnits((u) => ({ ...u, [t.key]: e.target.value as TimerUnit }))}
+                          className="shrink-0 rounded-lg border border-slate-700 bg-slate-950 px-1 py-1 text-[10px] text-slate-300"
+                        >
+                          {TIMER_UNITS.map((u) => (
+                            <option key={u} value={u}>
+                              {u}s
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="mt-0.5 text-[9px] text-slate-500">
+                        {formatEpochsAsDuration(t.value)} • {t.value} epochs on-chain
+                      </div>
+                    </div>
+                  )
+                })}
               </div>
               <div className="text-[10px] text-slate-400">
-                Total silence before heir payout: ~
-                {(graceEpochs + nudgeEpochs + challengeEpochs) * 7} days (
+                Total silence before heir payout: {formatEpochsAsDuration(graceEpochs + nudgeEpochs + challengeEpochs)} (
                 {graceEpochs + nudgeEpochs + challengeEpochs} epochs) •{' '}
                 {isOffchain ? '0 Qu anchor & 0% claim fee.' : '0 Qu fee while alive.'}
               </div>
@@ -1409,6 +1482,39 @@ export function VaultDashboardTab({
                 onError={setError}
                 onBuildOffchainClaim={isOffchain ? handleBuildOffchainClaimMaterial : undefined}
               />
+
+              {pendingKit && (
+                <div className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/75 p-2.5">
+                  <div className="text-[10px] font-semibold text-slate-300">
+                    Fund heir address (optional)
+                  </div>
+                  <div className="text-[9px] leading-relaxed text-slate-500">
+                    The heir needs a small balance to broadcast the 0-Qu claim-initiate anchor
+                    later — zero-balance identities cannot get it included on-chain.
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min={1}
+                      value={heirFundingAmount}
+                      onChange={(e) => setHeirFundingAmount(e.target.value)}
+                      className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-slate-100"
+                    />
+                    <span className="text-[10px] text-slate-400">Qu</span>
+                    <button
+                      type="button"
+                      onClick={() => void handleFundHeir()}
+                      disabled={busyAction === 'fundHeir'}
+                      className="shrink-0 rounded-lg bg-emerald-600 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                    >
+                      {busyAction === 'fundHeir' ? 'Sending…' : 'Send to heir'}
+                    </button>
+                  </div>
+                  <div className="break-all font-mono text-[9px] text-slate-500">
+                    To: {pendingKit.beneficiaryIdentity}
+                  </div>
+                </div>
+              )}
 
               {!isOffchain && (
                 <>

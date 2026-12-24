@@ -8,6 +8,7 @@ import {
   VAULT_STATE_LABELS,
   VaultState,
 } from '../lib/qkeep/constants'
+import { formatEpochsAsDuration } from '../lib/qkeep/constants'
 import {
   type OffchainClaimVerificationReport,
   submitOffchainFinalizeClaimTx,
@@ -370,6 +371,9 @@ export function HeirClaimTab({
                   <div className="flex justify-between text-[10px] text-slate-400">
                     <span>
                       Claim Opens: {formatEpochWithDate(targetVault.claimOpenEpoch, chainEpoch)}
+                      {targetVault.claimOpenEpoch > chainEpoch
+                        ? ` (in ${formatEpochsAsDuration(targetVault.claimOpenEpoch - chainEpoch)})`
+                        : ''}
                     </span>
                     <span>
                       Finalize Eligible:{' '}
