@@ -207,4 +207,4 @@ cd dist && zip -r ../qkeep-extension-v$(node -p "require('./package.json').versi
 
 ## License
 
-[MIT](LICENSE) © 2026 Sazan Avdiu
+[MIT](LICENSE) © 2026 Eve/zuqka
