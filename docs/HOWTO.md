@@ -1,7 +1,7 @@
 # QKeep How-To — Complete Walkthrough
 
 > **Living document.** Steps, screenshots, and pointers get updated as the product evolves.
-> Version this doc describes: **v0.1.2** (works the same on any later 0.1.x / 1.x unless noted).
+> Version this doc describes: **v0.1.3** (works the same on any later 0.1.x / 1.x unless noted).
 > All screenshots were captured from the real extension on Qubic mainnet. Seed-like strings in
 > screenshots are masked; vault addresses appear truncated.
 
