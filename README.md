@@ -202,3 +202,9 @@ cd dist && zip -r ../qkeep-extension-v$(node -p "require('./package.json').versi
   - `alarms`: Schedules the 15-minute MV3 background service worker wakeup (`qkeep-vault-monitor`) to check on-chain vault grace deadlines when the popup is closed.
   - `notifications`: Alerts the vault owner on desktop when remaining grace time drops to `<= 7d`, `<= 72h`, `STATE_NUDGING`, or `STATE_CLAIMABLE` (emergency veto window).
   - `host_permissions`: Required for direct JSON-RPC / REST calls to `https://rpc.qubic.org/*`, localhost devnets (`http://127.0.0.1/*`), and user-configured custom Qubic RPC nodes. For a locked-down mainnet-only Chrome Web Store listing, narrow `host_permissions` in `manifest.config.ts` to `["https://rpc.qubic.org/*"]` (plus any official backup RPC domains) to qualify for expedited review.
+
+---
+
+## License
+
+[MIT](LICENSE) © 2026 Sazan Avdiu
