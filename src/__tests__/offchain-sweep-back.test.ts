@@ -1,9 +1,10 @@
 // One-shot mainnet sweep-back tool. Opt-in: QKEEP_SWEEP=1 npx vitest run
 // src/__tests__/offchain-sweep-back.test.ts
 //
-// Sends the ENTIRE balance of the test vault (GOMLQU...) back to the
-// originating wallet (MCPZM...) in one feeless 0-input-type transfer,
-// with tick-lag retry and archive settlement confirmation.
+// Sends the ENTIRE balance of the test vault (GOMLQU...) to the destination
+// in one feeless 0-input-type transfer, with tick-lag retry and archive
+// settlement confirmation. Destination: QKEEP_SWEEP_DEST env (default = the
+// originating wallet that funded the vault on 2026-12-23).
 import { describe, expect, it } from 'vitest'
 import {
   addressToPublicKey32,
@@ -14,8 +15,9 @@ import { MAINNET_OFFCHAIN_PRESET, QKeepRpcClient } from '../lib/rpc/client'
 const SWEEP_ENABLED = process.env.QKEEP_SWEEP === '1'
 const VAULT_SEED = (process.env.QKEEP_TEST_VAULT_SEED ?? '')
 const VAULT_IDENTITY = 'GOMLQUAXTBIGOGWIBZLOCDSPEEIDVMSEHUJCUGTMFGTJXZLULUYBYDVDCFNH'
-// Originating wallet (source of the 2026-12-23 funding transfer)
-const RETURN_IDENTITY = 'MCPZMIXIQSTIXFHMPLKLICAYMSLCIGUUBZGKNSXASFCXLKQSILOEJENGGUIJ'
+// Destination identity (default: originating wallet = source of the 2026-12-23 funding)
+const RETURN_IDENTITY =
+  process.env.QKEEP_SWEEP_DEST ?? 'MCPZMIXIQSTIXFHMPLKLICAYMSLCIGUUBZGKNSXASFCXLKQSILOEJENGGUIJ'
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -36,7 +38,7 @@ describe.skipIf(!SWEEP_ENABLED)('Mainnet sweep-back (QKEEP_SWEEP=1)', () => {
         seedInput: VAULT_SEED,
         destinationPublicKey32: destPk,
         amount: sentAmount,
-        tick: snap.tick + 30,
+        tick: snap.tick + 60, // +60 margin: RPC tick snapshots lag the live chain (+30 landed too old and was silently dropped)
         inputType: 0,
         inputBytes: new Uint8Array(0),
       })
