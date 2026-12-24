@@ -127,9 +127,13 @@ export function App() {
         const all = await chrome.storage.local.get(null)
         const staleKeys = Object.keys(all).filter(
           (k) =>
-            k.startsWith('qkeep.offchain.') ||
-            k.startsWith('qkeep.vault.uxmeta') ||
-            k.startsWith('qkeep.monitor.'),
+            (k.startsWith('qkeep.offchain.') ||
+              k.startsWith('qkeep.vault.uxmeta') ||
+              k.startsWith('qkeep.monitor.')) &&
+            // Sealed heir-kit blobs are per-identity namespaced (never leak
+            // across seeds); keeping them means "Re-download heir kit" still
+            // works when the user re-imports the same seed.
+            !k.includes('.kitrecovery.'),
         )
         if (staleKeys.length > 0) await chrome.storage.local.remove(staleKeys)
       }
@@ -194,7 +198,7 @@ export function App() {
       {/* Top Header */}
       <header className="flex items-center justify-between border-b border-slate-800/90 bg-slate-900/95 px-3.5 py-2.5">
         <div className="flex items-center gap-2">
-          <img src="icons/icon-128.png" alt="QKeep" className="h-7 w-7 rounded-lg" />
+          <img src="icons/icon-128.png?v=small1" alt="QKeep" className="h-7 w-7 rounded-lg" />
           <div>
             <div className="flex items-center gap-1.5">
               <span className="text-sm font-bold tracking-tight text-white">QKeep</span>

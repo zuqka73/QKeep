@@ -1,14 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { loadNetworkSettings, MAINNET_OFFCHAIN_PRESET } from '../lib/rpc/client'
-import type { QKeepNetworkSettings } from '../lib/rpc/types'
+import {
+  loadNetworkSettings,
+  MAINNET_OFFCHAIN_PRESET,
+  type QKeepNetworkSettings,
+} from '../lib/rpc/client'
 import type { KeyValueStorage } from '../lib/keystore/storage'
 
 const KEY = 'qkeep.network.settings.v1'
 
 class FakeStorage implements KeyValueStorage {
   constructor(private data: Record<string, unknown> = {}) {}
-  async get<T>(key: string): Promise<T | undefined> {
-    return this.data[key] as T | undefined
+  async get<T>(key: string): Promise<T | null> {
+    return (this.data[key] ?? null) as T | null
   }
   async set(key: string, value: unknown): Promise<void> {
     this.data[key] = value
