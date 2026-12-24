@@ -23,6 +23,7 @@ import {
 } from '../lib/rpc/client'
 
 interface OnboardingViewProps {
+  initialMode?: OnboardingMode
   settings?: QKeepNetworkSettings
   onSettingsChanged?: (next: QKeepNetworkSettings) => void
   onOpenHeirClaim?: () => void
@@ -36,8 +37,9 @@ export function OnboardingView({
   onSettingsChanged,
   onOpenHeirClaim,
   onCompleted,
+  initialMode,
 }: OnboardingViewProps) {
-  const [mode, setMode] = useState<OnboardingMode>('create')
+  const [mode, setMode] = useState<OnboardingMode>(initialMode ?? 'create')
   const [generatedSeed, setGeneratedSeed] = useState<string>(() => generateRandomQubicSeed55())
   const [generatedIdentity, setGeneratedIdentity] = useState<string>('')
   const [seedBackedUp, setSeedBackedUp] = useState(false)

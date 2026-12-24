@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import {
   clearCachedSessionSeed,
   hasCachedSessionUnlock,
+  KEYSTORE_STORAGE_KEY,
   loadKeystoreMetadata,
   type KeystorePublicMetadata,
 } from '../lib/keystore/vault-keystore'
@@ -31,6 +32,7 @@ export function App() {
   const [activeTab, setActiveTab] = useState<PopupTab>('vault')
   const [sessionPassphrase, setSessionPassphrase] = useState('')
   const [sessionUnlocked, setSessionUnlocked] = useState(false)
+  const [importSeedMode, setImportSeedMode] = useState(false)
 
   const [vault, setVault] = useState<VaultView | null>(null)
   const [protocolStats, setProtocolStats] = useState<DecodedProtocolStats | null>(null)
@@ -108,6 +110,23 @@ export function App() {
     setSessionPassphrase('')
   }
 
+  async function handleImportSeed() {
+    if (
+      !window.confirm(
+        'Replace the current vault?\n\nThe current vault seed will be removed from this browser. Make sure it is backed up before continuing.',
+      )
+    )
+      return
+    await chrome.storage.local.remove(KEYSTORE_STORAGE_KEY)
+    await clearCachedSessionSeed()
+    setKeystoreMeta(null)
+    setSessionUnlocked(false)
+    setSessionPassphrase('')
+    setVault(null)
+    setWalletBalanceQu(null)
+    setImportSeedMode(true)
+  }
+
   async function handleCopyIdentity() {
     if (!keystoreMeta) return
     await navigator.clipboard.writeText(keystoreMeta.identity)
@@ -173,6 +192,14 @@ export function App() {
           <div className="flex items-center gap-1.5">
             <button
               type="button"
+              onClick={() => void handleImportSeed()}
+              title="Import existing seed / switch address"
+              className="rounded-lg border border-slate-800 bg-slate-950 p-1.5 text-slate-300 hover:border-emerald-500/40 hover:bg-slate-800 hover:text-emerald-400"
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
               onClick={() => void handleCopyIdentity()}
               title={keystoreMeta.identity}
               className="flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-950 px-2 py-1 font-mono text-[10px] text-slate-300 hover:border-slate-700"
@@ -213,6 +240,7 @@ export function App() {
       {!keystoreMeta && !guestHeirMode ? (
         <main className="flex-1 overflow-y-auto">
           <OnboardingView
+            initialMode={importSeedMode ? 'raw-seed' : 'create'}
             settings={settings}
             onSettingsChanged={(next) => {
               setSettings(next)
