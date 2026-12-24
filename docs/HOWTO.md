@@ -130,6 +130,8 @@ shows *who* the heir is, only a commitment.
 
 1. Click **1. Download Heir_Recovery_Kit.json**. The kit is the heir's recovery credential:
    an AES-256-GCM sealed blob containing the vault seed, bound to the on-chain commitment.
+   The panel shows its fingerprint: **Kit Code** (last 6 hex chars — the code you verify with
+   your heir) and the on-chain tag.
 2. **Verify the 6-char kit code** with your heir out-of-band (in person, phone call). If
    the codes match, nobody tampered with the kit in transit.
 3. Store the kit like a will: the file contains the seed in **plaintext** (sealed with the
@@ -137,10 +139,36 @@ shows *who* the heir is, only a commitment.
    Optionally protect it with a separate **kit unlock passphrase** at generation time
    (then the heir needs both file *and* passphrase; lose the passphrase and the kit is
    dead weight — the seed inside is still recoverable via your own seed backup).
-4. **Send the kit to your heir** (the button does the file hand-off for you).
-5. Then click **2. Sign & Anchor Vault (0 Qu, Feeless)** — this broadcasts the anchor that
+4. **Fund the heir address (optional, 10 Qu default)** — see [§2.7](#27-fund-the-heir-address-optional).
+   The green **Send to heir** button in the kit panel does this. It is *not* the kit
+   hand-off — the kit is the downloaded JSON file.
+5. **Hand the kit file to your heir** — transfer the JSON however you both trust
+   (encrypted email, USB, print the seed + code). This is the real hand-off.
+6. Then click **2. Sign & Anchor Vault (0 Qu, Feeless)** — this broadcasts the anchor that
    starts the whole machine. Feeless; the checklist flips to Done and background reminders
    switch on automatically.
+
+### 2.7 Fund the heir address (optional)
+
+![Fund heir address panel](img/howto/13-fund-heir-crop.png)
+
+After the kit is built, a **"Fund heir address (optional)"** panel appears: an amount field
+(**defaults to 10 Qu**, editable) and the **Send to heir** button. This sends a small amount
+from your vault **to the heir's address** — activation dust, nothing more:
+
+- **Why bother:** a Qubic address with zero balance can't get its own transactions included.
+  A funded heir address can later broadcast its own 0-Qu actions (and look like a normal
+  active address instead of a dormant one).
+- **Why it's optional:** the claim-initiate is signed by **your vault key**, so the heir
+  needs no balance of their own to claim. Skipping this step changes nothing about the
+  inheritance path.
+- **Guardrails (enforced in code):** the amount can't exceed the vault balance, the vault
+  always keeps ≥1 Qu (its own anchors need a non-zero balance), and a second send is
+  blocked until the first one settles on-chain (~10 ticks) — no double-funding through the
+  inclusion lag.
+
+You can also top the heir up later from the dashboard, and the amount is whatever you
+choose — 10 Qu is a sane default, 100 Qu is fine too.
 
 > **Losing the kit later?** The dashboard keeps a sealed recovery seal on this device —
 > **Re-download heir kit** works as long as you're on the same browser profile. Otherwise:
