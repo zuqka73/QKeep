@@ -149,7 +149,7 @@ export async function pollVaultAndSyncBadge(): Promise<CachedMonitorSnapshot> {
           subline: 'Protected Qu balance dropped to 0 while active. Check tx history immediately.',
           shouldNotify: true,
           notificationKey: `balance-drain:${vault.vaultNonce.toString()}:${currentTick}`,
-          notificationTitle: 'CRITICAL: QKeep Off-Chain Vault Balance Drained',
+          notificationTitle: 'CRITICAL: QKeep Vault Balance Drained',
           notificationMessage:
             'Your vault address balance dropped to 0 Qu without a QKeep cancellation transaction. Open QKeep to inspect history.',
         }

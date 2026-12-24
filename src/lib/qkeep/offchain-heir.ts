@@ -207,7 +207,7 @@ export async function withUnwrappedOffchainKitSeed<T>(
   const claim = kit.offchainClaim
   if (!claim) {
     throw new Error(
-      `Kit has no off-chain signing key (created for Smart Contract SC #${kit.contractIndex}).`,
+      `Kit has no signing key (created for Smart Contract custody mode #${kit.contractIndex}).`,
     )
   }
 
@@ -276,7 +276,7 @@ export async function withUnwrappedOffchainKitSeed<T>(
       throw new Error(
         claim.wrapMode === 'passphrase-argon2id'
           ? 'Incorrect Kit Unlock Passphrase or tampered recovery kit.'
-          : 'Failed to authenticate and unwrap off-chain recovery kit key.',
+          : 'Failed to authenticate and unwrap recovery kit key.',
       )
     }
 
@@ -464,9 +464,9 @@ export async function verifyOffchainKitAgainstChain(params: {
   let vetoDetected = false
 
   if (!hasOffchainKeyMaterial) {
-    blockingReason = `Kit has no off-chain signing key (created for Smart Contract SC #${parsed.kit.contractIndex}).`
+    blockingReason = `Kit has no signing key (created for Smart Contract custody mode #${parsed.kit.contractIndex}).`
   } else if (!vault.found || vault.state === VaultState.EMPTY) {
-    blockingReason = 'No anchored off-chain vault found on-chain for this principal.'
+    blockingReason = 'No anchored vault found for this principal.'
   } else if (vault.state === VaultState.CLAIMED) {
     blockingReason = 'This vault has already been claimed.'
   } else if (vault.state === VaultState.VETOED_RESET) {
@@ -532,7 +532,7 @@ export async function submitOffchainInitiateClaimTx(params: {
   const vault = snap.vault
 
   if (!vault.found || vault.state === VaultState.EMPTY) {
-    throw new Error('QK_ERR_VAULT_NOT_FOUND: No anchored off-chain vault found for this principal.')
+    throw new Error('QK_ERR_VAULT_NOT_FOUND: No anchored vault found for this principal.')
   }
   if (vault.state !== VaultState.ALIVE && vault.state !== VaultState.NUDGING) {
     throw new Error(`QK_ERR_INVALID_STATE: Vault is not eligible for initiateClaim (state=${vault.state}).`)
@@ -631,7 +631,7 @@ export async function submitOffchainFinalizeClaimTx(params: {
 
   const vault = snap.vault
   if (!vault.found || vault.state === VaultState.EMPTY) {
-    throw new Error('QK_ERR_VAULT_NOT_FOUND: No anchored off-chain vault found for this principal.')
+    throw new Error('QK_ERR_VAULT_NOT_FOUND: No anchored vault found for this principal.')
   }
   if (vault.state === VaultState.ALIVE || vault.state === VaultState.VETOED_RESET) {
     throw new Error(

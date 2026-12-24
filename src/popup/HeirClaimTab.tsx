@@ -1,13 +1,7 @@
 import { Check, CheckCircle2, Copy, FileUp, KeyRound, Lock, ShieldAlert } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { type DecodedVaultView } from '../lib/qkeep/codec'
-import {
-  formatQu,
-  QKEEP_BPS_DENOMINATOR,
-  QK_CLAIM_ONLY_FEE_BPS,
-  VAULT_STATE_LABELS,
-  VaultState,
-} from '../lib/qkeep/constants'
+import { QKEEP_BPS_DENOMINATOR, QK_CLAIM_ONLY_FEE_BPS, SHOW_SC_CUSTODY_MODE, VAULT_STATE_LABELS, VaultState, formatQu } from '../lib/qkeep/constants'
 import { formatEpochsAsDuration } from '../lib/qkeep/constants'
 import {
   type OffchainClaimVerificationReport,
@@ -69,7 +63,7 @@ export function HeirClaimTab({
   const isOffchainKit = useMemo(() => {
     if (parsedKit) {
       if (parsedKit.kit.offchainClaim || parsedKit.kit.vaultMode === 'offchain') return true
-      if (parsedKit.kit.vaultMode === 'contract') return false
+      if (parsedKit.kit.vaultMode === 'contract') return SHOW_SC_CUSTODY_MODE
       return resolveVaultMode(settings) === 'offchain'
     }
     return resolveVaultMode(settings) === 'offchain'
@@ -80,6 +74,11 @@ export function HeirClaimTab({
     setTxBanner(null)
     try {
       const verified = parseAndVerifyHeirRecoveryKit(rawJson)
+      if (verified.kit.vaultMode === 'contract' && !SHOW_SC_CUSTODY_MODE) {
+        setError('This kit was created for Smart Contract custody mode, which is not active in this build.')
+        setBusy(null)
+        return
+      }
       setBusy('lookup')
 
       const treatAsOffchain = Boolean(

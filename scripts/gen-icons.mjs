@@ -70,20 +70,33 @@ function makeShieldIconPng(size) {
   ])
 }
 
-// Precision Amber brand set (Dec 23): copy the committed master icons when present;
-// fall back to the procedural placeholder so fresh clones / CI still build.
+// Brand set (B4-qubic-ecg-ice, chosen by Sazan): copy the committed master
+// icons; paths resolve from this file's location so the script works from any
+// CWD. A partial brand set fails loudly instead of silently mixing in
+// procedural placeholders. Placeholder fallback only when NO brand sizes exist.
 import { copyFileSync, existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { dirname, join } from 'node:path'
 
-const BRAND_DIR = 'brand/B4-qubic-ecg-ice'
-mkdirSync('public/icons', { recursive: true })
+const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)))
+const BRAND_DIR = join(repoRoot, 'brand', 'B4-qubic-ecg-ice')
+const OUT_DIR = join(repoRoot, 'public', 'icons')
+mkdirSync(OUT_DIR, { recursive: true })
+
+const brandSizes = [16, 32, 48, 128].filter((size) =>
+  existsSync(join(BRAND_DIR, `icon-${size}.png`)),
+)
 let mode = 'placeholder'
 for (const size of [16, 32, 48, 128]) {
-  const src = `${BRAND_DIR}/icon-${size}.png`
+  const src = join(BRAND_DIR, `icon-${size}.png`)
   if (existsSync(src)) {
-    copyFileSync(src, `public/icons/icon-${size}.png`)
+    copyFileSync(src, join(OUT_DIR, `icon-${size}.png`))
     mode = 'brand'
+  } else if (mode === 'brand' || brandSizes.length > 0) {
+    console.error(`gen-icons: brand icon set incomplete, missing ${src}`)
+    process.exit(1)
   } else {
-    writeFileSync(`public/icons/icon-${size}.png`, makeShieldIconPng(size))
+    writeFileSync(join(OUT_DIR, `icon-${size}.png`), makeShieldIconPng(size))
   }
 }
 console.log(`gen-icons: ${mode} icon set -> public/icons/`)
