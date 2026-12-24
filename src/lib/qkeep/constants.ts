@@ -16,6 +16,11 @@ export const QUTIL_PROC_BURN_FOR_CONTRACT = 8
 // Protocol deposit & timer bounds (mirrored from ~/qkeep/QKeep.h)
 export const QKEEP_MAX_VAULTS = 16_384
 export const MIN_VAULT_DEPOSIT_QU = 100_000_000n
+
+// SC-enforced custody is hidden from the UI until the contract goes live
+// (vote). While hidden, stale saved settings must never resolve to contract
+// mode — loadNetworkSettings forces off-chain in that window.
+export const SHOW_SC_CUSTODY_MODE = false
 export const QK_CAP_EARLY = 10_000_000_000n
 export const QK_CAP_GROWTH = 100_000_000_000n
 export const CAP_UNCAPPED_QU = 1_000_000_000_000_000n

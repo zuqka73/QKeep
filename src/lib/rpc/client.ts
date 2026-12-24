@@ -1,4 +1,5 @@
 import { addressToPublicKey32, transactionIdFromBytes } from './rpc-helpers'
+import { SHOW_SC_CUSTODY_MODE } from '../qkeep/constants'
 import { base64ToBytes, bytesToBase64, bytesToHex, hexToBytes } from '../encoding'
 import { extensionStorage, type KeyValueStorage } from '../keystore/storage'
 import {
@@ -152,9 +153,10 @@ export async function loadNetworkSettings(
 ): Promise<QKeepNetworkSettings> {
   const saved = await storage.get<QKeepNetworkSettings>(NETWORK_SETTINGS_STORAGE_KEY)
   if (!saved) return { ...MAINNET_OFFCHAIN_PRESET }
-  // Migrate stale settings from pre-Dec-24 builds that defaulted to local testnet:
-  // testnet is no longer surfaced in the UI, so it must not shadow the mainnet default.
-  if (saved.preset === 'local-testnet') {
+  // Migrate stale presets from older builds (local testnet default, SC mainnet):
+  // only mainnet-offchain and user-custom configs survive; everything else
+  // falls back to the mainnet off-chain default.
+  if (saved.preset !== 'mainnet-offchain' && saved.preset !== 'custom') {
     return { ...MAINNET_OFFCHAIN_PRESET }
   }
   const merged: QKeepNetworkSettings = {
@@ -165,6 +167,11 @@ export async function loadNetworkSettings(
       : MAINNET_OFFCHAIN_PRESET.fallbackRpcUrls,
   }
   merged.vaultMode = resolveVaultMode(merged)
+  // While SC custody is hidden, a stale vaultMode:'contract' in saved settings
+  // must not keep contract mode (100M deposit floor) alive.
+  if (!SHOW_SC_CUSTODY_MODE) {
+    merged.vaultMode = 'offchain'
+  }
   return merged
 }
 
