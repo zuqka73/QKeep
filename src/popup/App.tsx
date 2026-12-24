@@ -131,10 +131,10 @@ export function App() {
         ? 'Mainnet'
         : settings.preset === 'local-testnet'
           ? isOffchain
-            ? 'Testnet • Off-Chain'
+            ? 'Testnet'
             : 'Testnet :50420'
           : isOffchain
-            ? 'Custom • Off-Chain'
+            ? 'Custom RPC'
             : 'Custom RPC'
 
   return (
@@ -148,11 +148,7 @@ export function App() {
           <div>
             <div className="flex items-center gap-1.5">
               <span className="text-sm font-bold tracking-tight text-white">QKeep</span>
-              {isOffchain ? (
-                <span className="rounded bg-emerald-950/80 px-1.5 py-0.5 font-mono text-[9px] text-emerald-300 ring-1 ring-emerald-500/30">
-                  OFF-CHAIN
-                </span>
-              ) : (
+              {!isOffchain && (
                 <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[9px] text-emerald-400">
                   SC #{settings.contractIndex}
                 </span>

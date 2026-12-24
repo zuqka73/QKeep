@@ -119,7 +119,7 @@ export function FundWizard({
             {mode === 'prefund'
               ? 'Send Qu to Your QKeep Address'
               : isOffchain
-                ? 'Fund Your Off-Chain Vault Address'
+                ? 'Fund Your Vault Address'
                 : 'Fund or Top Up Vault (Resets Heartbeat)'}
           </span>
         </div>
@@ -137,7 +137,7 @@ export function FundWizard({
       <p className="text-[10px] leading-relaxed text-slate-400">
         {isOffchain ? (
           <>
-            Any exchange or wallet that sends Qubic (QU) works. Off-chain mode has{' '}
+            Any exchange or wallet that sends Qubic (QU) works. QKeep has{' '}
             <span className="font-semibold text-emerald-300">no minimum deposit (0 Qu floor)</span>{' '}
             — funds sit directly in your vault address and are automatically covered.
           </>
@@ -212,7 +212,7 @@ export function FundWizard({
           <span>
             {mode === 'prefund'
               ? readyToDeposit
-                ? 'Next: Anchor Off-Chain Vault'
+                ? 'Next: Anchor Your Vault'
                 : 'Anchor First (0 Qu) or Fund Anytime'
               : 'Done — Refresh Vault Balance'}
           </span>

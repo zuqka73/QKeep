@@ -420,7 +420,7 @@ export function HeirWizard({
       {isOffchain && (
         <div className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/75 p-2.5 text-[10px]">
           <div className="text-slate-400">
-            Off-chain kits carry wrapped vault claim authority. Store bearer kits in a safe/will, or
+            Kits carry wrapped vault claim authority. Store bearer kits in a safe/will, or
             add a separate Unlock Passphrase below.
           </div>
           <label className="flex cursor-pointer items-center gap-1.5 font-medium text-emerald-300">
@@ -485,7 +485,7 @@ export function HeirWizard({
             <div className="text-slate-500">
               {isOffchain ? (
                 <>
-                  Salt kept off-chain • Tag{' '}
+                  Salt kept local • Tag{' '}
                   <span className="font-mono text-emerald-400">
                     #{kit.kit.offchainClaim?.kitCheckTagHex ?? '—'}
                   </span>

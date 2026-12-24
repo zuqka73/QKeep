@@ -114,7 +114,7 @@ export const LOCAL_TESTNET_PRESET: QKeepNetworkSettings = {
 export const MAINNET_OFFCHAIN_PRESET: QKeepNetworkSettings = {
   preset: 'mainnet-offchain',
   vaultMode: 'offchain',
-  networkLabel: 'Qubic Mainnet (Off-Chain)',
+  networkLabel: 'Qubic Mainnet',
   primaryRpcUrl: 'https://rpc.qubic.org',
   fallbackRpcUrls: ['https://api.qubic.org'],
   queryApiBaseUrl: 'https://rpc.qubic.org',

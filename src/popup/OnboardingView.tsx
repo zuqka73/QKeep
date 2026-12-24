@@ -216,7 +216,7 @@ export function OnboardingView({
                   : 'border-slate-800 bg-slate-950 text-slate-300 hover:bg-slate-800'
               }`}
             >
-              <div className="font-semibold">Mainnet Off-Chain</div>
+              <div className="font-semibold">Mainnet</div>
               <div className="text-[9px] text-emerald-400">Live today • rpc.qubic.org</div>
             </button>
           </div>

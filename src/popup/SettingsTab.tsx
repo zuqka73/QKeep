@@ -5,7 +5,6 @@ import { submitBurnForQKeepReserveTx } from '../lib/qkeep/transactions'
 import { clearOffchainObservationCache } from '../lib/qkeep/vault-provider'
 import {
   MAINNET_OFFCHAIN_PRESET,
-  MAINNET_PRESET,
   QKeepRpcClient,
   resolveVaultMode,
   saveNetworkSettings,
@@ -86,7 +85,7 @@ export function SettingsTab({
     await onSettingsSaved(next)
     setSavedNotice(
       isOffchain
-        ? 'Off-Chain Mainnet configuration saved.'
+        ? 'Mainnet configuration saved.'
         : 'Network & contract configuration saved.',
     )
   }
@@ -151,7 +150,7 @@ export function SettingsTab({
           <span>Qubic Network &amp; Vault Mode</span>
         </div>
 
-        <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+        <div className="grid grid-cols-1 gap-1.5 text-[11px]">
           <button
             type="button"
             onClick={() => applyPreset(MAINNET_OFFCHAIN_PRESET)}
@@ -162,23 +161,10 @@ export function SettingsTab({
             }`}
           >
             <div className="font-semibold leading-tight">Mainnet</div>
-            <div className="text-[9px] text-emerald-400">Off-Chain • Live</div>
+            <div className="text-[9px] text-emerald-400">Live • rpc.qubic.org</div>
           </button>
 
 
-          <button
-            type="button"
-            onClick={() => applyPreset(MAINNET_PRESET)}
-            title="Enforced smart-contract tier — dormant until QKeep SC #32+ is voted onto mainnet"
-            className={`rounded-lg border px-2 py-1.5 text-left transition ${
-              draft.preset === 'mainnet'
-                ? 'border-emerald-500 bg-emerald-950/40 text-emerald-300'
-                : 'border-slate-700 bg-slate-950 text-slate-300 hover:bg-slate-800'
-            }`}
-          >
-            <div className="font-semibold leading-tight">Mainnet SC</div>
-            <div className="text-[9px] text-amber-400/90">Dormant Tier</div>
-          </button>
         </div>
 
         {/* Engine tier toggle */}
@@ -194,7 +180,7 @@ export function SettingsTab({
                   : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
               }`}
             >
-              Off-Chain (Zero SC)
+              Direct Custody (Zero SC)
             </button>
             <button
               type="button"
@@ -215,7 +201,7 @@ export function SettingsTab({
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
             <span>
               Mainnet SC #30 is <strong>QTREAT</strong>. Switch to{' '}
-              <strong>Mainnet Off-Chain</strong> to run QKeep on mainnet today until QKeep SC #32+
+              <strong>Mainnet</strong> to run QKeep on mainnet today until QKeep SC #32+
               is voted in.
             </span>
           </div>
