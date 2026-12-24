@@ -74,7 +74,7 @@ function makeShieldIconPng(size) {
 // fall back to the procedural placeholder so fresh clones / CI still build.
 import { copyFileSync, existsSync } from 'node:fs'
 
-const BRAND_DIR = 'brand/precision-amber/manifest-icons'
+const BRAND_DIR = 'brand/B4-qubic-ecg-ice'
 mkdirSync('public/icons', { recursive: true })
 let mode = 'placeholder'
 for (const size of [16, 32, 48, 128]) {
