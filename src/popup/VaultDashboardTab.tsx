@@ -140,7 +140,7 @@ export function VaultDashboardTab({
   const [passphraseInput, setPassphraseInput] = useState(sessionPassphrase)
   const [unlocking, setUnlocking] = useState(false)
   const [busyAction, setBusyAction] = useState<string | null>(null)
-  const [heirFundingAmount, setHeirFundingAmount] = useState('100')
+  const [heirFundingAmount, setHeirFundingAmount] = useState('10')
   const [lastTxBanner, setLastTxBanner] = useState<{ label: string; txId: string } | null>(null)
   const [infoNotice, setInfoNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
