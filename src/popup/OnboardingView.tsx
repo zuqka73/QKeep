@@ -16,7 +16,6 @@ import {
   type KeystorePublicMetadata,
 } from '../lib/keystore/vault-keystore'
 import {
-  LOCAL_TESTNET_PRESET,
   MAINNET_OFFCHAIN_PRESET,
   resolveVaultMode,
   saveNetworkSettings,
@@ -203,7 +202,7 @@ export function OnboardingView({
             <Globe className="h-3 w-3 text-emerald-400" />
             <span>Target Network Tier</span>
           </div>
-          <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+          <div className="grid grid-cols-1 gap-1.5 text-[11px]">
             <button
               type="button"
               onClick={async () => {
@@ -219,22 +218,6 @@ export function OnboardingView({
             >
               <div className="font-semibold">Mainnet Off-Chain</div>
               <div className="text-[9px] text-emerald-400">Live today • rpc.qubic.org</div>
-            </button>
-            <button
-              type="button"
-              onClick={async () => {
-                const next = { ...LOCAL_TESTNET_PRESET }
-                await saveNetworkSettings(next)
-                onSettingsChanged(next)
-              }}
-              className={`rounded-lg border px-2 py-1.5 text-left transition ${
-                settings.preset === 'local-testnet' && resolveVaultMode(settings) === 'contract'
-                  ? 'border-emerald-500 bg-emerald-950/40 text-emerald-200'
-                  : 'border-slate-800 bg-slate-950 text-slate-300 hover:bg-slate-800'
-              }`}
-            >
-              <div className="font-semibold">Local Testnet</div>
-              <div className="text-[9px] text-slate-400">:50420 • SC #30</div>
             </button>
           </div>
         </div>

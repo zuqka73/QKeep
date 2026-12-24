@@ -10,7 +10,7 @@ import { type DecodedProtocolStats } from '../lib/qkeep/codec'
 import { type VaultView } from '../lib/qkeep/offchain-types'
 import { createVaultViewProvider } from '../lib/qkeep/vault-provider'
 import {
-  LOCAL_TESTNET_PRESET,
+  MAINNET_OFFCHAIN_PRESET,
   loadNetworkSettings,
   QKeepRpcClient,
   resolveVaultMode,
@@ -27,7 +27,7 @@ export function App() {
   const [booting, setBooting] = useState(true)
   const [keystoreMeta, setKeystoreMeta] = useState<KeystorePublicMetadata | null>(null)
   const [guestHeirMode, setGuestHeirMode] = useState(false)
-  const [settings, setSettings] = useState<QKeepNetworkSettings>(LOCAL_TESTNET_PRESET)
+  const [settings, setSettings] = useState<QKeepNetworkSettings>(MAINNET_OFFCHAIN_PRESET)
   const [activeTab, setActiveTab] = useState<PopupTab>('vault')
   const [sessionPassphrase, setSessionPassphrase] = useState('')
   const [sessionUnlocked, setSessionUnlocked] = useState(false)
