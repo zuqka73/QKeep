@@ -50,6 +50,7 @@ import {
   saveEncryptedLocalKitRecovery,
 } from '../lib/qkeep/offchain-heir'
 import { computeIntraEpochRemainingHours } from '../lib/qkeep/offchain-state'
+import { type VaultViewSnapshot } from '../lib/qkeep/vault-provider'
 import {
   submitOffchainCancelWithdrawTx,
   submitOffchainExtendGraceTx,
@@ -87,6 +88,7 @@ interface VaultDashboardTabProps {
   currentEpoch: number
   currentTick: number
   currentEpochInitialTick?: number
+  epochIntervals?: VaultViewSnapshot['intervals']
   vault: VaultView | null
   protocolStats: DecodedProtocolStats | null
   settings: QKeepNetworkSettings
@@ -106,6 +108,7 @@ export function VaultDashboardTab({
   currentEpoch,
   currentTick,
   currentEpochInitialTick,
+  epochIntervals,
   vault,
   protocolStats,
   settings,
@@ -149,6 +152,8 @@ export function VaultDashboardTab({
     challenge: null,
   })
   const fundHeirInFlight = useRef(false)
+  const pendingHeirFundingQuRef = useRef(0)
+  const heirFundingBaselineRef = useRef<bigint | null>(null)
   const [principalTelegram, setPrincipalTelegram] = useState('')
   const [principalEmail, setPrincipalEmail] = useState('')
   const [heirTelegram, setHeirTelegram] = useState('')
@@ -161,6 +166,7 @@ export function VaultDashboardTab({
   // Manage drawer inputs
   const [topUpQu, setTopUpQu] = useState('500000000')
   const [vacationEpochs, setVacationEpochs] = useState(4)
+  const [vacationDraft, setVacationDraft] = useState<string | null>(null)
   const [rotateKit, setRotateKit] = useState<BuiltHeirWizardKit | null>(null)
   const [rotateConfirmCode, setRotateConfirmCode] = useState('')
   const [sweepDestAddress, setSweepDestAddress] = useState('')
@@ -219,8 +225,9 @@ export function VaultDashboardTab({
       currentEpoch,
       currentTick,
       currentEpochInitialTick,
+      intervals: epochIntervals,
     })
-  }, [isOffchain, vault, currentEpoch, currentTick, currentEpochInitialTick])
+  }, [isOffchain, vault, currentEpoch, currentTick, currentEpochInitialTick, epochIntervals])
 
   const deadlineEval = useMemo(
     () =>
@@ -344,15 +351,32 @@ export function VaultDashboardTab({
       setError('Funding amount must be > 0 Qu.')
       return
     }
-    if (walletBalanceQu !== null) {
-      if (amount > walletBalanceQu) {
-        setError(`Amount exceeds available balance (${formatQu(walletBalanceQu)}).`)
-        return
+    if (walletBalanceQu === null) {
+      setError('Balance not loaded yet — refresh before funding the heir.')
+      return
+    }
+    // Reconcile unsettled heir funding against the live balance: Qubic inclusion lags
+    // ~10 ticks, so a second click before settlement would otherwise double-send.
+    if (pendingHeirFundingQuRef.current > 0 && heirFundingBaselineRef.current !== null) {
+      const baseline = heirFundingBaselineRef.current
+      const expectedAfter = baseline - BigInt(pendingHeirFundingQuRef.current)
+      if (walletBalanceQu <= expectedAfter || walletBalanceQu > baseline) {
+        pendingHeirFundingQuRef.current = 0
+        heirFundingBaselineRef.current = null
       }
-      if (amount >= walletBalanceQu) {
-        setError('Leave at least 1 Qu in the vault — the 0-Qu anchor needs a non-zero balance to be included on-chain.')
-        return
-      }
+    }
+    const pendingQu = BigInt(pendingHeirFundingQuRef.current)
+    if (amount > walletBalanceQu) {
+      setError(`Amount exceeds available balance (${formatQu(walletBalanceQu)}).`)
+      return
+    }
+    if (amount + pendingQu >= walletBalanceQu) {
+      setError(
+        pendingQu > 0n
+          ? `Amount exceeds available balance after pending heir funding (${formatQu(walletBalanceQu - pendingQu)} Qu settleable).`
+          : 'Leave at least 1 Qu in the vault — the 0-Qu anchor needs a non-zero balance to be included on-chain.',
+      )
+      return
     }
     fundHeirInFlight.current = true
     setError(null)
@@ -368,6 +392,10 @@ export function VaultDashboardTab({
         amountQu: amount,
       })
       onSessionUnlocked(true)
+      if (heirFundingBaselineRef.current === null) {
+        heirFundingBaselineRef.current = walletBalanceQu
+      }
+      pendingHeirFundingQuRef.current += Number(amount)
       setLastTxBanner({
         label: `Heir address funded (${formatQu(amount)})`,
         txId: res.receipt.txId,
@@ -1151,10 +1179,14 @@ export function VaultDashboardTab({
                   type="number"
                   min={1}
                   max={26}
-                  value={vacationEpochs}
-                  onChange={(e) => {
-                    const parsed = parseInt(e.target.value, 10)
-                    setVacationEpochs(Number.isFinite(parsed) ? Math.min(26, Math.max(1, parsed)) : 1)
+                  value={vacationDraft ?? String(vacationEpochs)}
+                  onChange={(e) => setVacationDraft(e.target.value)}
+                  onBlur={() => {
+                    if (vacationDraft !== null) {
+                      const parsed = parseInt(vacationDraft, 10)
+                      if (!Number.isNaN(parsed)) setVacationEpochs(clampEpochs(parsed, 1, 26))
+                      setVacationDraft(null)
+                    }
                   }}
                   className="w-20 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100"
                 />
@@ -1504,8 +1536,9 @@ export function VaultDashboardTab({
                     Fund heir address (optional)
                   </div>
                   <div className="text-[9px] leading-relaxed text-slate-500">
-                    The heir needs a small balance to broadcast the 0-Qu claim-initiate anchor
-                    later — zero-balance identities cannot get it included on-chain.
+                    Optional activation dust: a small balance lets the heir address get its own
+                    0-Qu transactions included later. The claim-initiate is signed by your vault
+                    key, so the heir needs no balance of its own to claim.
                   </div>
                   <div className="flex items-center gap-1.5">
                     <input

@@ -21,7 +21,7 @@ from a healthy vault.
 | Layer | Mechanism | Notes |
 |---|---|---|
 | Seed at rest | Argon2id (32 MiB) → AES-256-GCM in `chrome.storage.local` | Passphrase never leaves the browser; ciphertext-only storage |
-| Seed in use | `chrome.storage.session` cache after unlock | Cleared on full browser exit; per-identity keyed |
+| Seed in use | `chrome.storage.session` cache after unlock | Cleared on full browser exit; single session key with an embedded identity-match check |
 | Anchor signing | FourQ SchnorrQ in-page (`@qubic-labs/core`) | No remote signing, no key export |
 | Heir kit | AES-256-GCM wrap, AAD = on-chain `commitHash32`; bearer or Argon2id passphrase-locked | Kit without chain anchor (or vice versa) is useless alone |
 | Kit verification | KangarooTwelve `QKEEP-HEIR-V1-01` 112B preimage, golden-vector tested against `qubic/core` C++ | `src/__tests__/k12-golden.test.ts` |

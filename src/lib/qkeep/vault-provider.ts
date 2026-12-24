@@ -37,6 +37,8 @@ export interface VaultViewSnapshot {
   currentTick: number
   currentEpochInitialTick?: number
   endpointUsed: string
+  /** Processed tick intervals for the last epochs (intra-epoch time estimates). */
+  intervals?: readonly ProcessedTickInterval[]
 }
 
 export interface FetchVaultViewOptions {
@@ -289,7 +291,11 @@ export class OffchainVaultViewProvider implements VaultViewProvider {
       return null
     }
     const sigOk = verifyArchivedTxSignature(tx)
-    if (sigOk === false) {
+    // Missing signature = unverifiable, NOT verified: only a localhost devnet node may omit it.
+    const allowUnsigned = /\/\/(127\.0\.0\.1|localhost)([:/]|$)/.test(
+      this.settings.primaryRpcUrl || '',
+    )
+    if (sigOk === false || (sigOk === null && !allowUnsigned)) {
       return null
     }
     const anchor = tryDecodeOffchainAnchor(tx.inputBytes)
@@ -323,7 +329,7 @@ export class OffchainVaultViewProvider implements VaultViewProvider {
         tickNumber: tx.tickNumber,
         epoch: txEpoch,
         moneyFlew: tx.moneyFlew,
-        signatureVerified: true,
+        signatureVerified: sigOk === true,
         isOptimisticPending: false,
         anchor,
       },
@@ -477,6 +483,9 @@ export class OffchainVaultViewProvider implements VaultViewProvider {
             tickNumber: p.targetTick,
             epoch: p.signedAtEpoch || currentEpoch,
             moneyFlew: null,
+            // Locally-signed overlay: this pending tx was signed by the user's own
+            // keystore seconds ago. The reconciler skips signatureVerified === false
+            // events (archive-forgery filter), so the optimistic overlay must stay true.
             signatureVerified: true,
             isOptimisticPending: true,
             anchor,
@@ -538,6 +547,7 @@ export class OffchainVaultViewProvider implements VaultViewProvider {
       currentTick,
       ...(currentEpochInitialTick ? { currentEpochInitialTick } : {}),
       endpointUsed: tickSnap.endpointUsed,
+      intervals,
     }
   }
 }

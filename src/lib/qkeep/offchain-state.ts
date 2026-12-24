@@ -1,6 +1,7 @@
 import { computeHeirCommitHash } from '../crypto/k12'
 import { isNullPublicKey32, publicKey32ToIdentity } from '../crypto/qubic-keys'
 import { bytesToHex } from '../encoding'
+import { txIdToDigest32 } from './offchain-anchor'
 import {
   HOURS_PER_EPOCH,
   NUDGE_MIN_TICK_SPACING,
@@ -513,6 +514,16 @@ export function reconcileOffchainVaultState(params: ReconcileOffchainParams): Va
         if (!rec.found || rec.state !== VaultState.CLAIMABLE) break
         if (anchor.vaultNonce !== rec.vaultNonce) break
         if (ev.epoch < rec.claimInitiatedEpoch + rec.challengeEpochs) break
+        // A 0-Qu finalize cannot legitimately empty anything — ignore it (was flipping
+        // state to CLAIMED with balance still stranded at the vault address).
+        if (ev.amountQu <= 0n) break
+        // Bind the finalize to the recorded initiate: the anchor's 32B digest must match
+        // the digest of the initiate txId we stored, so a stale/vetoed initiate's
+        // finalize cannot be replayed in a later window for the same nonce.
+        if (rec.claimInitiateTxId) {
+          const expectedDigest = txIdToDigest32(rec.claimInitiateTxId)
+          if (!bytesEqual(expectedDigest, anchor.claimInitiateTxDigest32)) break
+        }
         const expectedDest = publicKey32ToIdentity(rec.revealedBeneficiary32)
         if (ev.destinationIdentity !== expectedDest) break
         if (ev.amountQu > 0n && ev.moneyFlew === false) break

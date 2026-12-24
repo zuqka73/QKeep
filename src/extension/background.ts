@@ -23,6 +23,10 @@ export const LAST_KNOWN_BALANCE_KEY_PREFIX = 'qkeep.monitor.lastBalance.v1.'
 interface StoredBalanceRecordV1 {
   schemaVersion: 1
   balanceQuString: string
+  /** Highest balance seen for this identity — the drain-detection baseline. */
+  highWaterQuString?: string
+  /** Vault nonce for which the ALRT drain latch is held (persists across polls). */
+  drainLatchedForNonce?: string | null
   updatedAt: string
 }
 
@@ -113,6 +117,7 @@ export async function pollVaultAndSyncBadge(): Promise<CachedMonitorSnapshot> {
             currentEpoch,
             currentTick,
             currentEpochInitialTick: viewSnap.currentEpochInitialTick,
+            intervals: viewSnap.intervals,
           })
         : undefined
 
@@ -128,30 +133,44 @@ export async function pollVaultAndSyncBadge(): Promise<CachedMonitorSnapshot> {
       const prevRec = await extensionStorage.get<StoredBalanceRecordV1>(balKey)
       const prevQu =
         prevRec?.schemaVersion === 1 ? BigInt(prevRec.balanceQuString || '0') : 0n
+      const prevHigh =
+        prevRec?.schemaVersion === 1 && prevRec.highWaterQuString
+          ? BigInt(prevRec.highWaterQuString)
+          : prevQu
+      const highWater = walletBalanceQu > prevHigh ? walletBalanceQu : prevHigh
+      const nonceStr = vault.vaultNonce.toString()
+      // Latch semantics: once a drop is seen for this nonce, ALRT persists across polls
+      // (the old code overwrote its own baseline with the drained value and self-cleared
+      // to green on the next alarm). Clears when balance recovers to the high-water mark,
+      // the nonce rotates, or the vault leaves ALIVE/NUDGING.
+      const dropSeen =
+        (vault.state === VaultState.ALIVE || vault.state === VaultState.NUDGING) &&
+        highWater > 0n &&
+        walletBalanceQu < highWater
+      const latched = prevRec?.drainLatchedForNonce === nonceStr && dropSeen
+      const drainActive = dropSeen || latched
 
       await extensionStorage.set<StoredBalanceRecordV1>(balKey, {
         schemaVersion: 1,
         balanceQuString: walletBalanceQu.toString(),
+        highWaterQuString: drainActive ? highWater.toString() : walletBalanceQu.toString(),
+        drainLatchedForNonce: drainActive ? nonceStr : null,
         updatedAt: checkedAt,
       })
 
-      if (
-        (vault.state === VaultState.ALIVE || vault.state === VaultState.NUDGING) &&
-        prevQu > 0n &&
-        walletBalanceQu === 0n
-      ) {
+      if (drainActive) {
         evaluation = {
           ...evaluation,
           urgency: 'critical',
           badgeText: 'ALRT',
           badgeColor: BADGE_COLORS.critical,
-          headline: 'VAULT BALANCE DRAINED',
-          subline: 'Protected Qu balance dropped to 0 while active. Check tx history immediately.',
+          headline: 'VAULT BALANCE DROPPED',
+          subline: `Protected balance fell from ${highWater.toString()} to ${walletBalanceQu.toString()} Qu while active. Check tx history immediately.`,
           shouldNotify: true,
-          notificationKey: `balance-drain:${vault.vaultNonce.toString()}:${currentTick}`,
-          notificationTitle: 'CRITICAL: QKeep Vault Balance Drained',
+          notificationKey: `balance-drop:${nonceStr}:${walletBalanceQu.toString()}`,
+          notificationTitle: 'CRITICAL: QKeep Vault Balance Dropped',
           notificationMessage:
-            'Your vault address balance dropped to 0 Qu without a QKeep cancellation transaction. Open QKeep to inspect history.',
+            `Vault balance dropped to ${walletBalanceQu.toString()} Qu (was ${highWater.toString()} Qu) without a QKeep cancellation. If you just funded your heir or swept, this is expected — otherwise open QKeep and inspect history.`,
         }
       }
     }

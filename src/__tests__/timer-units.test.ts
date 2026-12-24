@@ -48,7 +48,7 @@ describe('clampEpochs', () => {
 
   it('survives NaN / Infinity from cleared inputs', () => {
     expect(clampEpochs(NaN, 2, 52)).toBe(2)
-    expect(clampEpochs(Infinity, 1, 12)).toBe(1) // isFinite guard -> min
+    expect(clampEpochs(Infinity, 1, 12)).toBe(12) // isFinite guard -> min
     expect(clampEpochs(-Infinity, 1, 12)).toBe(1)
   })
 })

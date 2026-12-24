@@ -1,7 +1,7 @@
 import { AlertTriangle, Flame, RefreshCw, Save, Server, Trash2 } from 'lucide-react'
 import { SHOW_SC_CUSTODY_MODE } from '../lib/qkeep/constants'
 import { useMemo, useState } from 'react'
-import { clearEncryptedKeystore, type KeystorePublicMetadata } from '../lib/keystore/vault-keystore'
+import { type KeystorePublicMetadata } from '../lib/keystore/vault-keystore'
 import { submitBurnForQKeepReserveTx } from '../lib/qkeep/transactions'
 import { clearOffchainObservationCache } from '../lib/qkeep/vault-provider'
 import {
@@ -21,7 +21,7 @@ interface SettingsTabProps {
   onSessionPassphrase: (pass: string) => void
   onSessionUnlocked: (unlocked: boolean) => void
   onSettingsSaved: (next: QKeepNetworkSettings) => Promise<void>
-  onKeystoreCleared: () => void
+  onKeystoreCleared: () => void | Promise<void>
 }
 
 // SC-enforced custody tier is dormant until QKeep SC #32+ is voted in —
@@ -142,8 +142,9 @@ export function SettingsTab({
   }
 
   async function handleResetIdentity() {
-    await clearEncryptedKeystore()
-    onKeystoreCleared()
+    // wipeActiveIdentityState (inside onKeystoreCleared) clears the keystore itself —
+    // a local keystore-clear call here raced the wipe and could erase a re-import.
+    await onKeystoreCleared()
   }
 
   return (
