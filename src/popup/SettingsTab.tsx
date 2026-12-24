@@ -23,6 +23,10 @@ interface SettingsTabProps {
   onKeystoreCleared: () => void
 }
 
+// SC-enforced custody tier is dormant until QKeep SC #32+ is voted in —
+// hidden from the interface for now (flip to true to re-enable).
+const SHOW_SC_MODE = false
+
 export function SettingsTab({
   keystoreMeta,
   settings,
@@ -170,7 +174,7 @@ export function SettingsTab({
         {/* Engine tier toggle */}
         <div className="mt-2.5">
           <div className="mb-1 text-[10px] text-slate-400">Vault Custody &amp; State Engine</div>
-          <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-950 p-1 text-[10px]">
+          <div className={`grid gap-1 rounded-lg bg-slate-950 p-1 text-[10px] ${SHOW_SC_MODE ? 'grid-cols-2' : 'grid-cols-1'}`}>
             <button
               type="button"
               onClick={() => setMode('offchain')}
@@ -182,6 +186,7 @@ export function SettingsTab({
             >
               Direct Custody (Zero SC)
             </button>
+            {SHOW_SC_MODE && (
             <button
               type="button"
               onClick={() => setMode('contract')}
@@ -193,6 +198,7 @@ export function SettingsTab({
             >
               Smart Contract (Enforced)
             </button>
+            )}
           </div>
         </div>
 
