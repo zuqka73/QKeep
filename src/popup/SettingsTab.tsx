@@ -4,7 +4,6 @@ import { clearEncryptedKeystore, type KeystorePublicMetadata } from '../lib/keys
 import { submitBurnForQKeepReserveTx } from '../lib/qkeep/transactions'
 import { clearOffchainObservationCache } from '../lib/qkeep/vault-provider'
 import {
-  LOCAL_TESTNET_PRESET,
   MAINNET_OFFCHAIN_PRESET,
   MAINNET_PRESET,
   QKeepRpcClient,
@@ -152,7 +151,7 @@ export function SettingsTab({
           <span>Qubic Network &amp; Vault Mode</span>
         </div>
 
-        <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+        <div className="grid grid-cols-2 gap-1.5 text-[11px]">
           <button
             type="button"
             onClick={() => applyPreset(MAINNET_OFFCHAIN_PRESET)}
@@ -166,18 +165,6 @@ export function SettingsTab({
             <div className="text-[9px] text-emerald-400">Off-Chain • Live</div>
           </button>
 
-          <button
-            type="button"
-            onClick={() => applyPreset(LOCAL_TESTNET_PRESET)}
-            className={`rounded-lg border px-2 py-1.5 text-left transition ${
-              draft.preset === 'local-testnet'
-                ? 'border-emerald-500 bg-emerald-950/40 text-emerald-300'
-                : 'border-slate-700 bg-slate-950 text-slate-300 hover:bg-slate-800'
-            }`}
-          >
-            <div className="font-semibold leading-tight">Testnet</div>
-            <div className="text-[9px] text-slate-400">:50420 • AIO</div>
-          </button>
 
           <button
             type="button"

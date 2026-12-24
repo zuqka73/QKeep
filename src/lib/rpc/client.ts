@@ -151,13 +151,13 @@ export async function loadNetworkSettings(
   storage: KeyValueStorage = extensionStorage,
 ): Promise<QKeepNetworkSettings> {
   const saved = await storage.get<QKeepNetworkSettings>(NETWORK_SETTINGS_STORAGE_KEY)
-  if (!saved) return { ...LOCAL_TESTNET_PRESET }
+  if (!saved) return { ...MAINNET_OFFCHAIN_PRESET }
   const merged: QKeepNetworkSettings = {
-    ...LOCAL_TESTNET_PRESET,
+    ...MAINNET_OFFCHAIN_PRESET,
     ...saved,
     fallbackRpcUrls: Array.isArray(saved.fallbackRpcUrls)
       ? saved.fallbackRpcUrls
-      : LOCAL_TESTNET_PRESET.fallbackRpcUrls,
+      : MAINNET_OFFCHAIN_PRESET.fallbackRpcUrls,
   }
   merged.vaultMode = resolveVaultMode(merged)
   return merged
