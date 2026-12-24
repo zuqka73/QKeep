@@ -1,4 +1,5 @@
 import { AlertTriangle, Flame, RefreshCw, Save, Server, Trash2 } from 'lucide-react'
+import { SHOW_SC_CUSTODY_MODE } from '../lib/qkeep/constants'
 import { useMemo, useState } from 'react'
 import { clearEncryptedKeystore, type KeystorePublicMetadata } from '../lib/keystore/vault-keystore'
 import { submitBurnForQKeepReserveTx } from '../lib/qkeep/transactions'
@@ -25,7 +26,7 @@ interface SettingsTabProps {
 
 // SC-enforced custody tier is dormant until QKeep SC #32+ is voted in —
 // hidden from the interface for now (flip to true to re-enable).
-const SHOW_SC_MODE = false
+const SHOW_SC_MODE = SHOW_SC_CUSTODY_MODE
 
 export function SettingsTab({
   keystoreMeta,
