@@ -1,9 +1,9 @@
 import { Check, Copy, KeyRound, Lock, RefreshCw, Settings, Shield } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   clearCachedSessionSeed,
+  clearEncryptedKeystore,
   hasCachedSessionUnlock,
-  KEYSTORE_STORAGE_KEY,
   loadKeystoreMetadata,
   type KeystorePublicMetadata,
 } from '../lib/keystore/vault-keystore'
@@ -46,12 +46,17 @@ export function App() {
   const [refreshing, setRefreshing] = useState(false)
   const [copiedId, setCopiedId] = useState(false)
 
+  // Bumped whenever the active identity changes; an in-flight syncChainState
+  // whose generation is stale must not write the replaced identity's data.
+  const syncSeqRef = useRef(0)
+
   const syncChainState = useCallback(
     async (
       meta: KeystorePublicMetadata | null,
       net: QKeepNetworkSettings,
       forceFullRescan = false,
     ) => {
+      const seq = ++syncSeqRef.current
       const rpc = new QKeepRpcClient(net)
       if (!meta) {
         try {
@@ -70,6 +75,7 @@ export function App() {
       try {
         const provider = createVaultViewProvider(rpc, net)
         const snap = await provider.getVaultView(meta.identity, { forceFullRescan })
+        if (syncSeqRef.current !== seq) return // stale identity sync — discard
         setVault(snap.vault)
         setProtocolStats(snap.protocolStats)
         setWalletBalanceQu(snap.walletBalanceQu)
@@ -82,9 +88,9 @@ export function App() {
           void chrome.runtime.sendMessage({ type: 'QKEEP_SYNC_NOW' }).catch(() => undefined)
         }
       } catch {
-        setRpcOnline(false)
+        if (syncSeqRef.current === seq) setRpcOnline(false)
       } finally {
-        setRefreshing(false)
+        if (syncSeqRef.current === seq) setRefreshing(false)
       }
     },
     [],
@@ -110,6 +116,32 @@ export function App() {
     setSessionPassphrase('')
   }
 
+  async function wipeActiveIdentityState() {
+    // Invalidate any in-flight sync so the replaced identity's data cannot land
+    syncSeqRef.current += 1
+    const hadIdentity = keystoreMeta !== null
+    try {
+      // Per-identity caches and global monitor state may still hold the old
+      // seed's data (balances, pending txs, kit seals, heir-address metadata)
+      if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+        const all = await chrome.storage.local.get(null)
+        const staleKeys = Object.keys(all).filter(
+          (k) =>
+            k.startsWith('qkeep.offchain.') ||
+            k.startsWith('qkeep.vault.uxmeta') ||
+            k.startsWith('qkeep.monitor.'),
+        )
+        if (staleKeys.length > 0) await chrome.storage.local.remove(staleKeys)
+      }
+    } catch {
+      // best-effort; the keystore removal below is the contract
+    }
+    await clearEncryptedKeystore()
+    if (hadIdentity && typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+      void chrome.runtime.sendMessage({ type: 'QKEEP_SYNC_NOW' }).catch(() => undefined)
+    }
+  }
+
   async function handleImportSeed() {
     if (
       !window.confirm(
@@ -117,13 +149,14 @@ export function App() {
       )
     )
       return
-    await chrome.storage.local.remove(KEYSTORE_STORAGE_KEY)
-    await clearCachedSessionSeed()
+    await wipeActiveIdentityState()
     setKeystoreMeta(null)
     setSessionUnlocked(false)
     setSessionPassphrase('')
     setVault(null)
     setWalletBalanceQu(null)
+    setProtocolStats(null)
+    setActiveTab('vault')
     setImportSeedMode(true)
   }
 
@@ -252,6 +285,7 @@ export function App() {
               setKeystoreMeta(meta)
               setSessionPassphrase(pass)
               setSessionUnlocked(true)
+              setImportSeedMode(false)
               void syncChainState(meta, settings)
             }}
           />
@@ -289,6 +323,7 @@ export function App() {
                     setGuestHeirMode(false)
                     setSessionPassphrase(pass)
                     setSessionUnlocked(true)
+                    setImportSeedMode(false)
                     void syncChainState(meta, settings)
                   }}
                 />
@@ -316,11 +351,15 @@ export function App() {
                   await syncChainState(keystoreMeta, next)
                 }}
                 onKeystoreCleared={() => {
+                  void wipeActiveIdentityState()
                   setKeystoreMeta(null)
                   setGuestHeirMode(false)
                   setSessionPassphrase('')
                   setSessionUnlocked(false)
                   setVault(null)
+                  setWalletBalanceQu(null)
+                  setProtocolStats(null)
+                  setActiveTab('vault')
                 }}
               />
             )}

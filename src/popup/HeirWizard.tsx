@@ -57,7 +57,7 @@ export function downloadJsonFile(filename: string, data: unknown): void {
 
 export function HeirWizard({
   principalIdentity,
-  vaultMode = 'contract',
+  vaultMode = 'offchain',
   contractIndex,
   networkLabel,
   graceEpochs,

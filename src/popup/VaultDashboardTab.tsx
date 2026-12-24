@@ -16,7 +16,7 @@ import {
   UserCheck,
   XCircle,
 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { isValidQubicAddress } from '../lib/crypto/qubic-keys'
 import { hexToBytes } from '../lib/encoding'
 import {
@@ -35,29 +35,8 @@ import {
   VAULT_STATE_LABELS,
   VaultState,
 } from '../lib/qkeep/constants'
+import { TIMER_UNITS, UNIT_TO_EPOCHS, clampEpochs, epochsToUnitValue, unitBoundaryLabel, type TimerUnit } from '../lib/qkeep/timer-units'
 
-// Timer unit conversion: 1 Qubic epoch = 168h = 7d; months/years approximated at 30/365d.
-type TimerUnit = 'hour' | 'day' | 'month' | 'year'
-const TIMER_UNITS: TimerUnit[] = ['hour', 'day', 'month', 'year']
-const UNIT_TO_EPOCHS: Record<TimerUnit, number> = {
-  hour: 1 / 168,
-  day: 1 / 7,
-  month: 30 / 7,
-  year: 365 / 7,
-}
-function clampEpochs(value: number, min: number, max: number): number {
-  if (!Number.isFinite(value)) return min
-  return Math.min(max, Math.max(min, Math.round(value)))
-}
-function epochsToUnitValue(epochs: number, unit: TimerUnit): number {
-  const v = epochs / UNIT_TO_EPOCHS[unit]
-  return v >= 10 ? Math.round(v) : Math.round(v * 10) / 10
-}
-function unitBoundaryLabel(unit: TimerUnit, epochs: number): string {
-  const v = epochs / UNIT_TO_EPOCHS[unit]
-  const rounded = v >= 10 ? Math.round(v) : Math.round(v * 10) / 10
-  return `${rounded} ${unit}${rounded === 1 ? '' : 's'}`
-}
 
 import {
   loadLocalVaultUxMeta,
@@ -162,6 +141,14 @@ export function VaultDashboardTab({
     nudge: 'day',
     challenge: 'day',
   })
+  // free-text draft per timer so typing multi-digit values isn't clobbered by
+  // the clamp-on-every-keystroke derived value; committed on blur
+  const [timerDrafts, setTimerDrafts] = useState<Record<'grace' | 'nudge' | 'challenge', string | null>>({
+    grace: null,
+    nudge: null,
+    challenge: null,
+  })
+  const fundHeirInFlight = useRef(false)
   const [principalTelegram, setPrincipalTelegram] = useState('')
   const [principalEmail, setPrincipalEmail] = useState('')
   const [heirTelegram, setHeirTelegram] = useState('')
@@ -345,7 +332,7 @@ export function VaultDashboardTab({
   }
 
   async function handleFundHeir() {
-    if (!pendingKit) return
+    if (!pendingKit || fundHeirInFlight.current) return
     let amount: bigint
     try {
       amount = BigInt(heirFundingAmount.replace(/[,\s_]/g, '') || '0')
@@ -357,6 +344,19 @@ export function VaultDashboardTab({
       setError('Funding amount must be > 0 Qu.')
       return
     }
+    if (walletBalanceQu !== null) {
+      if (amount > walletBalanceQu) {
+        setError(`Amount exceeds available balance (${formatQu(walletBalanceQu)}).`)
+        return
+      }
+      if (amount >= walletBalanceQu) {
+        setError('Leave at least 1 Qu in the vault — the 0-Qu anchor needs a non-zero balance to be included on-chain.')
+        return
+      }
+    }
+    fundHeirInFlight.current = true
+    setError(null)
+    setInfoNotice(null)
     setBusyAction('fundHeir')
     try {
       const passphrase = requirePassphrase()
@@ -367,6 +367,7 @@ export function VaultDashboardTab({
         destinationIdentity: pendingKit.beneficiaryIdentity,
         amountQu: amount,
       })
+      onSessionUnlocked(true)
       setLastTxBanner({
         label: `Heir address funded (${formatQu(amount)})`,
         txId: res.receipt.txId,
@@ -375,6 +376,7 @@ export function VaultDashboardTab({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Heir funding failed')
     } finally {
+      fundHeirInFlight.current = false
       setBusyAction(null)
     }
   }
@@ -575,7 +577,7 @@ export function VaultDashboardTab({
         })
         onSessionUnlocked(true)
         downloadJsonFile(
-          `QKeep_Heir_Recovery_Kit_Offchain_${identity.slice(0, 8)}_${rebuilt.confirmationCode}.json`,
+          `QKeep_Heir_Recovery_Kit_${identity.slice(0, 8)}_${rebuilt.confirmationCode}.json`,
           rebuilt.kit,
         )
         setInfoNotice(
@@ -1150,7 +1152,10 @@ export function VaultDashboardTab({
                   min={1}
                   max={26}
                   value={vacationEpochs}
-                  onChange={(e) => setVacationEpochs(Number(e.target.value))}
+                  onChange={(e) => {
+                    const parsed = parseInt(e.target.value, 10)
+                    setVacationEpochs(Number.isFinite(parsed) ? Math.min(26, Math.max(1, parsed)) : 1)
+                  }}
                   className="w-20 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100"
                 />
                 <span className="flex-1 text-[11px] text-slate-400">
@@ -1380,7 +1385,7 @@ export function VaultDashboardTab({
               <div className="flex items-center justify-between">
                 <span className="text-sm font-semibold text-emerald-400">
                   {isOffchain
-                    ? 'Anchor Off-Chain Vault on Qubic'
+                    ? 'Anchor Vault on Qubic'
                     : 'Lock Deposit & Create QKeep Vault'}
                 </span>
                 <button
@@ -1433,17 +1438,27 @@ export function VaultDashboardTab({
                         <input
                           type="number"
                           min={0}
-                          value={epochsToUnitValue(t.value, unit)}
-                          onChange={(e) => {
-                            const raw = parseFloat(e.target.value)
-                            t.setValue(clampEpochs(raw * UNIT_TO_EPOCHS[unit], t.min, t.max))
-                            setPendingKit(null)
+                          value={timerDrafts[t.key] ?? String(epochsToUnitValue(t.value, unit))}
+                          onChange={(e) => setTimerDrafts((d) => ({ ...d, [t.key]: e.target.value }))}
+                          onBlur={() => {
+                            const draft = timerDrafts[t.key]
+                            if (draft !== null) {
+                              const raw = parseFloat(draft)
+                              if (Number.isFinite(raw)) {
+                                t.setValue(clampEpochs(raw * UNIT_TO_EPOCHS[unit], t.min, t.max))
+                                setPendingKit(null)
+                              }
+                              setTimerDrafts((d) => ({ ...d, [t.key]: null }))
+                            }
                           }}
                           className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-slate-100"
                         />
                         <select
                           value={unit}
-                          onChange={(e) => setTimerUnits((u) => ({ ...u, [t.key]: e.target.value as TimerUnit }))}
+                          onChange={(e) => {
+                            setTimerUnits((u) => ({ ...u, [t.key]: e.target.value as TimerUnit }))
+                            setTimerDrafts((d) => ({ ...d, [t.key]: null }))
+                          }}
                           className="shrink-0 rounded-lg border border-slate-700 bg-slate-950 px-1 py-1 text-[10px] text-slate-300"
                         >
                           {TIMER_UNITS.map((u) => (
@@ -1454,7 +1469,7 @@ export function VaultDashboardTab({
                         </select>
                       </div>
                       <div className="mt-0.5 text-[9px] text-slate-500">
-                        {formatEpochsAsDuration(t.value)} • {t.value} epochs on-chain
+                        {formatEpochsAsDuration(t.value)} • {t.value} epoch{t.value === 1 ? '' : 's'} on-chain
                       </div>
                     </div>
                   )
@@ -1504,7 +1519,7 @@ export function VaultDashboardTab({
                     <button
                       type="button"
                       onClick={() => void handleFundHeir()}
-                      disabled={busyAction === 'fundHeir'}
+                      disabled={busyAction !== null}
                       className="shrink-0 rounded-lg bg-emerald-600 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
                     >
                       {busyAction === 'fundHeir' ? 'Sending…' : 'Send to heir'}
@@ -1578,7 +1593,7 @@ export function VaultDashboardTab({
                     ? 'Signing & Anchoring on Qubic...'
                     : 'Signing & Broadcasting createVault...'
                   : isOffchain
-                    ? '2. Sign & Anchor Off-Chain Vault (0 Qu, Feeless)'
+                    ? '2. Sign & Anchor Vault (0 Qu, Feeless)'
                     : '2. Sign & Create QKeep Vault'}
               </button>
             </div>

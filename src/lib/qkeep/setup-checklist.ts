@@ -33,7 +33,7 @@ export interface SetupChecklistState {
  * and collapsing to a "Setup complete" summary once the on-chain vault is active.
  */
 export function computeSetupChecklistState(input: SetupChecklistInput): SetupChecklistState {
-  const isOffchain = input.mode === 'offchain'
+  const isOffchain = input.mode !== 'contract'
   const passwordDone = input.hasKeystore
   const fundedDone = isOffchain
     ? input.hasActiveVault || (input.walletBalanceQu !== null && input.walletBalanceQu > 0n)

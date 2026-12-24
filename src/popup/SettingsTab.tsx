@@ -185,7 +185,7 @@ export function SettingsTab({
                   : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
               }`}
             >
-              Direct Custody (Zero SC)
+              Direct Custody
             </button>
             {SHOW_SC_MODE && (
             <button
@@ -217,7 +217,7 @@ export function SettingsTab({
         <div className="mt-2.5 space-y-2">
           <div>
             <label className="block text-[10px] text-slate-400">
-              Primary RPC URL ({isOffchain ? 'Live & Query REST base or Bob /qubic' : 'JSON-RPC /qubic or Live REST base'})
+              Primary RPC URL ({isOffchain ? 'Live & Query REST base URL' : 'JSON-RPC /qubic or Live REST base'})
             </label>
             <input
               type="text"

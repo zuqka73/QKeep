@@ -1,12 +1,5 @@
-import {
-  ChevronDown,
-  ChevronUp,
-  Globe,
-  Info,
-  RefreshCw,
-  Shield,
-  Terminal,
-} from 'lucide-react'
+import { BRAND_ICON_DATA_URI } from '../brand-icon'
+import { ChevronDown, ChevronUp, Globe, Info, RefreshCw, Terminal } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import {
   LOCAL_TESTNET_PRESET,
@@ -87,9 +80,7 @@ export function HeirClaimStandaloneApp() {
         <header className="rounded-2xl border border-slate-800/90 bg-slate-900/95 p-4 shadow-xl">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/30">
-                <Shield className="h-5 w-5" />
-              </div>
+              <img src={BRAND_ICON_DATA_URI} alt="QKeep" className="h-9 w-9 shrink-0 rounded-xl" />
               <div>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <h1 className="text-sm font-bold tracking-tight text-white">
