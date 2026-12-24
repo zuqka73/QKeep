@@ -374,7 +374,7 @@ export async function rebuildOffchainKitFromLocalRecovery(params: {
       )
       if (!saved || saved.schemaVersion !== 1) {
         throw new Error(
-          'No local kit-recovery seal found on this device. Use "Rotate Beneficiary" to mint a fresh kit.',
+          'No local kit seal found on this device. If you still have the original kit JSON, use that; otherwise "Rotate Beneficiary" mints a fresh one.',
         )
       }
 
