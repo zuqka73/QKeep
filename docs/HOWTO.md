@@ -1,7 +1,7 @@
 # QKeep How-To — Complete Walkthrough
 
 > **Living document.** Steps, screenshots, and pointers get updated as the product evolves.
-> Version this doc describes: **v0.1.4** (works the same on any later 0.1.x / 1.x unless noted).
+> Version this doc describes: **v0.1.5** (works the same on any later 0.1.x / 1.x unless noted).
 > All screenshots were captured from the real extension on Qubic mainnet. Seed-like strings in
 > screenshots are masked; vault addresses appear truncated.
 
@@ -29,14 +29,14 @@ contract and nothing to trust but your own keys.
 
 ## 1. Install
 
-1. Download **`qkeep-extension-v0.1.4.zip`** from the
-   [Releases page](https://github.com/zuqka73/QKeep/releases/tag/v0.1.4) and unzip it to a
+1. Download **`qkeep-extension-v0.1.5.zip`** from the
+   [Releases page](https://github.com/zuqka73/QKeep/releases/tag/v0.1.5) and unzip it to a
    folder you keep permanently (the extension loads from that path — moving/deleting the
    folder breaks it).
 2. Open `edge://extensions` (or `chrome://extensions`).
 3. Turn on **Developer mode** (top-right).
 4. Click **Load unpacked** → select the unzipped folder (the one containing `manifest.json`).
-5. **Check the card says version `0.1.4`.** If it says something older, you loaded a stale
+5. **Check the card says version `0.1.5`.** If it says something older, you loaded a stale
    folder — that's the first thing to check when anything looks wrong.
 6. Pin QKeep to the toolbar.
 

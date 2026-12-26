@@ -6,6 +6,7 @@ import {
 import { bytesToHex } from '../encoding'
 import { extensionStorage, type KeyValueStorage } from '../keystore/storage'
 import { withUnlockedSeedOrSession } from '../keystore/vault-keystore'
+import { broadcastWithMaxTickRetry } from './maxtick-retry'
 import { type QKeepNetworkSettings, type QKeepRpcClient } from '../rpc/client'
 import {
   encodeOffchainCancelWithdrawAnchor,
@@ -63,27 +64,42 @@ async function signBroadcastAndTrackOffchainTx(params: {
   targetTick: number
   currentEpoch: number
   inputBytes: Uint8Array
+  /** MINOR-3: caller pinned an explicit tick → no auto-rebuild on max-tick rejection. */
+  explicitTickPinned?: boolean
   storage?: KeyValueStorage
 }): Promise<SubmittedQKeepTx> {
   const store = params.storage ?? extensionStorage
 
-  const signed = await withUnlockedSeedOrSession(
-    params.passphrase,
-    (seedInput, meta) => {
-      const selfPk32 = addressToPublicKey32(meta.identity)
-      return buildAndSignQubicTransaction({
-        seedInput,
-        destinationPublicKey32: params.destinationPublicKey32 ?? selfPk32,
-        amount: params.amountQu,
-        tick: params.targetTick,
-        inputType: QKEEP_OFFCHAIN_INPUT_TYPE,
-        inputBytes: params.inputBytes,
-      })
-    },
-    store,
-  )
+  // v0.1.5: nodes reject a tx whose target tick <= their head with
+  // "Target tick: X ... should be greater than max tick: Y". The endpoint
+  // fallback loop retries OTHER endpoints with the SAME stale tx, so all of
+  // them reject it and the heartbeat dies. The shared helper re-resolves a
+  // fresh tick (anchored above the node's reported max), re-signs locally
+  // (cheap — seed session cached after attempt 0), and retries.
+  const { signed, receipt, finalTargetTick, finalEpoch } = await broadcastWithMaxTickRetry({
+    rpc: params.rpc,
+    settings: params.settings,
+    initialTargetTick: params.targetTick,
+    initialEpoch: params.currentEpoch,
+    skipRetry: params.explicitTickPinned === true,
+    signAt: (tick) =>
+      withUnlockedSeedOrSession(
+        params.passphrase,
+        (seedInput, meta) => {
+          const selfPk32 = addressToPublicKey32(meta.identity)
+          return buildAndSignQubicTransaction({
+            seedInput,
+            destinationPublicKey32: params.destinationPublicKey32 ?? selfPk32,
+            amount: params.amountQu,
+            tick,
+            inputType: QKEEP_OFFCHAIN_INPUT_TYPE,
+            inputBytes: params.inputBytes,
+          })
+        },
+        store,
+      ),
+  })
 
-  const receipt = await params.rpc.broadcastTransaction(signed.signedTx)
   const destinationIdentity = params.destinationPublicKey32
     ? publicKey32ToIdentity(params.destinationPublicKey32)
     : signed.sourceIdentity
@@ -94,8 +110,8 @@ async function signBroadcastAndTrackOffchainTx(params: {
       sourceIdentity: signed.sourceIdentity,
       destinationIdentity,
       amountQuString: params.amountQu.toString(),
-      targetTick: params.targetTick,
-      signedAtEpoch: params.currentEpoch,
+      targetTick: finalTargetTick,
+      signedAtEpoch: finalEpoch,
       inputType: QKEEP_OFFCHAIN_INPUT_TYPE,
       inputBytesHex: bytesToHex(params.inputBytes, false),
       createdAt: new Date().toISOString(),
@@ -143,6 +159,7 @@ export async function submitOffchainHeartbeatTx(
     settings: params.settings,
     procedureName: 'offchain.heartbeat',
     amountQu: 0n,
+    explicitTickPinned: params.explicitTick !== undefined,
     targetTick,
     currentEpoch,
     inputBytes,
@@ -183,6 +200,7 @@ export async function submitOffchainExtendGraceTx(
     settings: params.settings,
     procedureName: 'offchain.extendGrace',
     amountQu: 0n,
+    explicitTickPinned: params.explicitTick !== undefined,
     targetTick,
     currentEpoch,
     inputBytes,
@@ -227,6 +245,7 @@ export async function submitOffchainUpdateBeneficiaryTx(params: {
     settings: params.settings,
     procedureName: 'offchain.updateBeneficiary',
     amountQu: 0n,
+    explicitTickPinned: params.explicitTick !== undefined,
     targetTick,
     currentEpoch,
     inputBytes,
@@ -275,6 +294,7 @@ export async function submitOffchainCancelWithdrawTx(params: {
     settings: params.settings,
     procedureName: 'offchain.cancelAndWithdraw',
     destinationPublicKey32: destPk32,
+    explicitTickPinned: params.explicitTick !== undefined,
     amountQu,
     targetTick,
     currentEpoch,

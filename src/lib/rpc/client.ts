@@ -341,7 +341,12 @@ export class QKeepRpcClient {
       }),
     })
     if (!resp.ok) {
-      throw new Error(`JSON-RPC HTTP ${resp.status} from ${endpoint}`)
+      // MINOR-1: preserve the body so a JSON-RPC proxy returning HTTP 400 with
+      // the node's max-tick error still matches the retry regex.
+      const errBody = await resp.text().catch(() => '')
+      throw new Error(
+        `JSON-RPC HTTP ${resp.status} from ${endpoint}${errBody ? `: ${errBody.slice(0, 300)}` : ''}`,
+      )
     }
     const payload = (await resp.json()) as {
       result?: T
@@ -634,7 +639,11 @@ export class QKeepRpcClient {
           })
           if (!resp.ok) {
             const errBody = await resp.text()
-            throw new Error(`REST broadcast HTTP ${resp.status}: ${errBody.slice(0, 120)}`)
+            // MINOR-1: 300-char headroom so wrapped node errors like
+            // "Target tick: X ... should be greater than max tick: Y" survive
+            // verbatim for the max-tick retry regex (120 left only ~26 chars
+            // of slack against pretty-printed / extra-key responses).
+            throw new Error(`REST broadcast HTTP ${resp.status}: ${errBody.slice(0, 300)}`)
           }
           rawResponse = await resp.json()
         }
