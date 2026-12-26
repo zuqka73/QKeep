@@ -986,7 +986,8 @@ export function VaultDashboardTab({
                     {deadlineEval.badgeText || `${deadlineEval.remainingDaysEstimate}d`}
                   </span>
                   <span className="text-[9px] text-slate-400">
-                    {formatEpochWithDate(vault.effectiveGraceDeadlineEpoch, currentEpoch)}
+                    {deadlineEval.deadlineDateLabel ??
+                      formatEpochWithDate(vault.effectiveGraceDeadlineEpoch, currentEpoch)}
                   </span>
                 </div>
               </div>
@@ -998,6 +999,14 @@ export function VaultDashboardTab({
                 <div className="text-[10px] leading-snug text-slate-400">
                   {deadlineEval.subline}
                 </div>
+                {deadlineEval.epochDetails && (
+                  <details className="text-[9px] text-slate-500">
+                    <summary className="cursor-pointer select-none">Epoch details</summary>
+                    <span className="mt-0.5 block font-mono leading-snug">
+                      {deadlineEval.epochDetails}
+                    </span>
+                  </details>
+                )}
                 <div className="rounded-lg bg-slate-950/90 px-2.5 py-1.5">
                   <div className="text-[9px] uppercase text-slate-500">
                     {isOffchain ? 'Protected Vault Balance' : 'Locked Vault Custody'}

@@ -22,6 +22,16 @@ export interface DeadlineEvaluation {
   remainingDaysEstimate: number
   headline: string
   subline: string
+  /**
+   * v0.1.4: wall-clock deadline date derived from the SAME estimate as the
+   * countdown (e.g. "~Jan 6"), so date and day-count never disagree. Null for
+   * inactive vaults.
+   */
+  deadlineDateLabel: string | null
+  /** Estimated deadline as epoch ms (now + remainingHoursEstimate). Null for inactive. */
+  deadlineDateMs: number | null
+  /** Nerd tooltip: the epoch arithmetic behind the estimate. Null for inactive. */
+  epochDetails: string | null
   shouldNotify: boolean
   notificationKey: string | null
   notificationTitle: string | null
@@ -36,6 +46,38 @@ export interface EvaluateDeadlineParams {
    * or deterministic unit tests). Defaults to `(effectiveGraceDeadlineEpoch - currentEpoch) * 168`.
    */
   remainingHoursOverride?: number
+  /** Clock anchor for the date estimate (defaults to Date.now(); injectable for tests). */
+  nowMs?: number
+}
+
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const
+
+/**
+ * v0.1.4: wall-clock deadline date derived from the SAME estimate as the
+ * countdown, so the date and the day-count never disagree. (The old ring
+ * label used the nominal 168h/epoch and contradicted the intra-epoch-refined
+ * countdown — "Ep 247 (~Jan 9)" next to "11 days" confused normal users.)
+ */
+function deadlineDateInfo(
+  nowMs: number,
+  remainingHours: number,
+): { label: string; ms: number } | null {
+  if (!Number.isFinite(remainingHours)) return null
+  const ms = nowMs + remainingHours * 3_600_000
+  const d = new Date(ms)
+  const month = SHORT_MONTHS[d.getUTCMonth()] ?? ''
+  return { label: `~${month} ${d.getUTCDate()}`, ms }
+}
+
+/** Nerd-tooltip line: the epoch arithmetic behind the human estimate. */
+function epochDetailsLine(
+  currentEpoch: number,
+  deadlineEpoch: number,
+  epochsAway: number,
+  refinedHours: number,
+): string {
+  const nominalHours = epochsAway * HOURS_PER_EPOCH
+  return `Ep ${currentEpoch} → deadline Ep ${deadlineEpoch} · ${epochsAway} epoch(s) away · refined ~${Math.round(refinedHours)}h vs nominal ${nominalHours}h (${HOURS_PER_EPOCH}h/epoch)`
 }
 
 /**
@@ -46,7 +88,7 @@ export interface EvaluateDeadlineParams {
  *  - Crimson (`#e11d48`): `<= 72h`, overdue (`<= 0h`), `STATE_NUDGING`, or `STATE_CLAIMABLE`
  */
 export function evaluateVaultDeadline(params: EvaluateDeadlineParams): DeadlineEvaluation {
-  const { vault, currentEpoch, remainingHoursOverride } = params
+  const { vault, currentEpoch, remainingHoursOverride, nowMs = Date.now() } = params
 
   if (
     !vault ||
@@ -65,6 +107,9 @@ export function evaluateVaultDeadline(params: EvaluateDeadlineParams): DeadlineE
       remainingDaysEstimate: 0,
       headline: label,
       subline: 'Create a QKeep vault to enable deadline monitoring.',
+      deadlineDateLabel: null,
+      deadlineDateMs: null,
+      epochDetails: null,
       shouldNotify: false,
       notificationKey: null,
       notificationTitle: null,
@@ -82,15 +127,20 @@ export function evaluateVaultDeadline(params: EvaluateDeadlineParams): DeadlineE
 
   if (vault.state === VaultState.CLAIMABLE) {
     const epochsToFinalize = Math.max(0, vault.claimFinalizeEpoch - currentEpoch)
+    const vetoHours = epochsToFinalize * HOURS_PER_EPOCH
+    const dateInfo = deadlineDateInfo(nowMs, vetoHours)
     return {
       urgency: 'critical',
       badgeText: 'VETO',
       badgeColor: BADGE_COLORS.critical,
       remainingEpochsToGrace,
-      remainingHoursEstimate: epochsToFinalize * HOURS_PER_EPOCH,
+      remainingHoursEstimate: vetoHours,
       remainingDaysEstimate: epochsToFinalize * 7,
       headline: 'CLAIM INITIATED — VETO WINDOW OPEN',
-      subline: `Send a feeless heartbeat before epoch ${vault.claimFinalizeEpoch} to veto claim.`,
+      subline: `Send a feeless heartbeat before epoch ${vault.claimFinalizeEpoch} (${dateInfo?.label ?? '—'}) to veto claim.`,
+      deadlineDateLabel: dateInfo?.label ?? null,
+      deadlineDateMs: dateInfo?.ms ?? null,
+      epochDetails: epochDetailsLine(currentEpoch, vault.claimFinalizeEpoch, epochsToFinalize, vetoHours),
       shouldNotify: true,
       notificationKey: `claimable:${nonceTag}:${vault.claimFinalizeEpoch}`,
       notificationTitle: 'URGENT: QKeep Inheritance Claim Initiated!',
@@ -100,15 +150,20 @@ export function evaluateVaultDeadline(params: EvaluateDeadlineParams): DeadlineE
 
   if (vault.state === VaultState.NUDGING) {
     const epochsToClaimOpen = Math.max(0, vault.claimOpenEpoch - currentEpoch)
+    const openHours = epochsToClaimOpen * HOURS_PER_EPOCH
+    const dateInfo = deadlineDateInfo(nowMs, openHours)
     return {
       urgency: 'critical',
       badgeText: 'NUDG',
       badgeColor: BADGE_COLORS.critical,
       remainingEpochsToGrace,
-      remainingHoursEstimate: epochsToClaimOpen * HOURS_PER_EPOCH,
+      remainingHoursEstimate: openHours,
       remainingDaysEstimate: epochsToClaimOpen * 7,
       headline: `NUDGING (${vault.nudgeCount}/3) — CHECK IN NOW`,
-      subline: `Grace expired; heir claim opens at epoch ${vault.claimOpenEpoch}.`,
+      subline: `Grace expired; heir claim opens at epoch ${vault.claimOpenEpoch} (${dateInfo?.label ?? '—'}).`,
+      deadlineDateLabel: dateInfo?.label ?? null,
+      deadlineDateMs: dateInfo?.ms ?? null,
+      epochDetails: epochDetailsLine(currentEpoch, vault.claimOpenEpoch, epochsToClaimOpen, openHours),
       shouldNotify: true,
       notificationKey: `nudging:${nonceTag}:${vault.nudgeCount}`,
       notificationTitle: `QKeep Nudge ${vault.nudgeCount}/3: Check-in Overdue`,
@@ -118,6 +173,7 @@ export function evaluateVaultDeadline(params: EvaluateDeadlineParams): DeadlineE
 
   // STATE_ALIVE
   if (remainingHoursEstimate <= 0) {
+    const dateInfo = deadlineDateInfo(nowMs, 0)
     return {
       urgency: 'critical',
       badgeText: 'DUE!',
@@ -125,8 +181,11 @@ export function evaluateVaultDeadline(params: EvaluateDeadlineParams): DeadlineE
       remainingEpochsToGrace,
       remainingHoursEstimate: 0,
       remainingDaysEstimate: 0,
-      headline: 'GRACE DEADLINE REACHED',
-      subline: `Grace deadline (epoch ${vault.effectiveGraceDeadlineEpoch}) reached. Send heartbeat now.`,
+      headline: 'GRACE DEADLINE REACHED — CHECK IN NOW',
+      subline: `Deadline was epoch ${vault.effectiveGraceDeadlineEpoch} (${dateInfo?.label ?? 'today'}). Send heartbeat now.`,
+      deadlineDateLabel: dateInfo?.label ?? null,
+      deadlineDateMs: dateInfo?.ms ?? null,
+      epochDetails: epochDetailsLine(currentEpoch, vault.effectiveGraceDeadlineEpoch, Math.max(0, remainingEpochsToGrace), 0),
       shouldNotify: true,
       notificationKey: `overdue:${nonceTag}:${vault.effectiveGraceDeadlineEpoch}`,
       notificationTitle: 'QKeep Heartbeat Due Immediately',
@@ -136,6 +195,7 @@ export function evaluateVaultDeadline(params: EvaluateDeadlineParams): DeadlineE
 
   if (remainingHoursEstimate <= 72) {
     const hoursRounded = Math.max(1, Math.round(remainingHoursEstimate))
+    const dateInfo = deadlineDateInfo(nowMs, remainingHoursEstimate)
     return {
       urgency: 'critical',
       badgeText: `${hoursRounded}h`,
@@ -143,8 +203,11 @@ export function evaluateVaultDeadline(params: EvaluateDeadlineParams): DeadlineE
       remainingEpochsToGrace,
       remainingHoursEstimate,
       remainingDaysEstimate,
-      headline: `${hoursRounded}h UNTIL GRACE EXPIRY`,
-      subline: `Deadline at epoch ${vault.effectiveGraceDeadlineEpoch}. One-click heartbeat resets timer.`,
+      headline: `${hoursRounded}h UNTIL GRACE EXPIRY (~${dateInfo?.label ?? '?'})`,
+      subline: `Deadline ${dateInfo?.label ?? 'imminent'} (epoch ${vault.effectiveGraceDeadlineEpoch}). One-click heartbeat resets timer.`,
+      deadlineDateLabel: dateInfo?.label ?? null,
+      deadlineDateMs: dateInfo?.ms ?? null,
+      epochDetails: epochDetailsLine(currentEpoch, vault.effectiveGraceDeadlineEpoch, remainingEpochsToGrace, remainingHoursEstimate),
       shouldNotify: true,
       notificationKey: `critical-72h:${nonceTag}:${vault.effectiveGraceDeadlineEpoch}`,
       notificationTitle: `QKeep Urgent: ≤72h Until Vault Grace Deadline`,
@@ -153,6 +216,7 @@ export function evaluateVaultDeadline(params: EvaluateDeadlineParams): DeadlineE
   }
 
   if (remainingHoursEstimate <= 7 * 24) {
+    const dateInfo = deadlineDateInfo(nowMs, remainingHoursEstimate)
     return {
       urgency: 'warning',
       badgeText: `${remainingDaysEstimate}d`,
@@ -160,8 +224,11 @@ export function evaluateVaultDeadline(params: EvaluateDeadlineParams): DeadlineE
       remainingEpochsToGrace,
       remainingHoursEstimate,
       remainingDaysEstimate,
-      headline: `~${remainingDaysEstimate} DAYS REMAINING`,
-      subline: `Grace deadline at epoch ${vault.effectiveGraceDeadlineEpoch} (${remainingEpochsToGrace} epoch left).`,
+      headline: `~${remainingDaysEstimate} DAYS LEFT — COVERED UNTIL ${dateInfo?.label ?? '?'}`,
+      subline: `Grace deadline ${dateInfo?.label ?? 'soon'} (epoch ${vault.effectiveGraceDeadlineEpoch}). One-click heartbeat extends.`,
+      deadlineDateLabel: dateInfo?.label ?? null,
+      deadlineDateMs: dateInfo?.ms ?? null,
+      epochDetails: epochDetailsLine(currentEpoch, vault.effectiveGraceDeadlineEpoch, remainingEpochsToGrace, remainingHoursEstimate),
       shouldNotify: true,
       notificationKey: `warning-7d:${nonceTag}:${vault.effectiveGraceDeadlineEpoch}`,
       notificationTitle: 'QKeep Reminder: Heartbeat Due Within 7 Days',
@@ -170,6 +237,7 @@ export function evaluateVaultDeadline(params: EvaluateDeadlineParams): DeadlineE
   }
 
   if (remainingHoursEstimate <= 14 * 24) {
+    const dateInfo = deadlineDateInfo(nowMs, remainingHoursEstimate)
     return {
       urgency: 'warning',
       badgeText: `${remainingDaysEstimate}d`,
@@ -177,8 +245,11 @@ export function evaluateVaultDeadline(params: EvaluateDeadlineParams): DeadlineE
       remainingEpochsToGrace,
       remainingHoursEstimate,
       remainingDaysEstimate,
-      headline: `~${remainingDaysEstimate} DAYS REMAINING`,
-      subline: `Grace deadline at epoch ${vault.effectiveGraceDeadlineEpoch} (${remainingEpochsToGrace} epochs left).`,
+      headline: `~${remainingDaysEstimate} DAYS LEFT — COVERED UNTIL ${dateInfo?.label ?? '?'}`,
+      subline: `Grace deadline ${dateInfo?.label ?? 'soon'} (epoch ${vault.effectiveGraceDeadlineEpoch}). One-click heartbeat extends.`,
+      deadlineDateLabel: dateInfo?.label ?? null,
+      deadlineDateMs: dateInfo?.ms ?? null,
+      epochDetails: epochDetailsLine(currentEpoch, vault.effectiveGraceDeadlineEpoch, remainingEpochsToGrace, remainingHoursEstimate),
       shouldNotify: false,
       notificationKey: null,
       notificationTitle: null,
@@ -187,18 +258,24 @@ export function evaluateVaultDeadline(params: EvaluateDeadlineParams): DeadlineE
   }
 
   // > 14 days (> 336 hours) -> Healthy green
-  return {
-    urgency: 'healthy',
-    badgeText: `${remainingDaysEstimate}d`,
-    badgeColor: BADGE_COLORS.healthy,
-    remainingEpochsToGrace,
-    remainingHoursEstimate,
-    remainingDaysEstimate,
-    headline: `ALIVE • ~${remainingDaysEstimate} DAYS LEFT`,
-    subline: `Next check-in before epoch ${vault.effectiveGraceDeadlineEpoch} (${remainingEpochsToGrace} epochs).`,
-    shouldNotify: false,
-    notificationKey: null,
-    notificationTitle: null,
-    notificationMessage: null,
+  {
+    const dateInfo = deadlineDateInfo(nowMs, remainingHoursEstimate)
+    return {
+      urgency: 'healthy',
+      badgeText: `${remainingDaysEstimate}d`,
+      badgeColor: BADGE_COLORS.healthy,
+      remainingEpochsToGrace,
+      remainingHoursEstimate,
+      remainingDaysEstimate,
+      headline: `ALIVE — COVERED UNTIL ${dateInfo?.label ?? '?'}`,
+      subline: `Check in before ${dateInfo?.label ?? 'the deadline'} (epoch ${vault.effectiveGraceDeadlineEpoch}). Heartbeat resets the window.`,
+      deadlineDateLabel: dateInfo?.label ?? null,
+      deadlineDateMs: dateInfo?.ms ?? null,
+      epochDetails: epochDetailsLine(currentEpoch, vault.effectiveGraceDeadlineEpoch, remainingEpochsToGrace, remainingHoursEstimate),
+      shouldNotify: false,
+      notificationKey: null,
+      notificationTitle: null,
+      notificationMessage: null,
+    }
   }
 }
