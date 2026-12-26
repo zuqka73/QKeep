@@ -1,7 +1,7 @@
 # QKeep How-To — Complete Walkthrough
 
 > **Living document.** Steps, screenshots, and pointers get updated as the product evolves.
-> Version this doc describes: **v0.1.3** (works the same on any later 0.1.x / 1.x unless noted).
+> Version this doc describes: **v0.1.4** (works the same on any later 0.1.x / 1.x unless noted).
 > All screenshots were captured from the real extension on Qubic mainnet. Seed-like strings in
 > screenshots are masked; vault addresses appear truncated.
 
@@ -29,14 +29,14 @@ contract and nothing to trust but your own keys.
 
 ## 1. Install
 
-1. Download **`qkeep-extension-v0.1.3.zip`** from the
-   [Releases page](https://github.com/zuqka73/QKeep/releases/tag/v0.1.3) and unzip it to a
+1. Download **`qkeep-extension-v0.1.4.zip`** from the
+   [Releases page](https://github.com/zuqka73/QKeep/releases/tag/v0.1.4) and unzip it to a
    folder you keep permanently (the extension loads from that path — moving/deleting the
    folder breaks it).
 2. Open `edge://extensions` (or `chrome://extensions`).
 3. Turn on **Developer mode** (top-right).
 4. Click **Load unpacked** → select the unzipped folder (the one containing `manifest.json`).
-5. **Check the card says version `0.1.3`.** If it says something older, you loaded a stale
+5. **Check the card says version `0.1.4`.** If it says something older, you loaded a stale
    folder — that's the first thing to check when anything looks wrong.
 6. Pin QKeep to the toolbar.
 
@@ -208,11 +208,13 @@ The dashboard is your at-a-glance health report:
 
 - **The ring** — countdown to your grace deadline. Colors: green = healthy (>14 days),
   amber = ≤14 days left (a desktop reminder notification also fires once you're ≤7 days
-  out), crimson = ≤72 hours / due / nudging. Inside: days left + the deadline epoch.
+  out), crimson = ≤72 hours / due / nudging. Inside: days left + the estimated deadline
+  **date** (e.g. "~Jan 6") — the date and the day-count always agree. The epoch math
+  behind the estimate lives in the expandable **Epoch details** line under the headline.
 - **Vault address balance / protected vault balance** — what's in the vault, right now.
 - **Chain clock** — live epoch + tick from the network.
-- **Claim Open** — the epoch your heir could start claiming if you went silent (moves
-  every time you heartbeat).
+- **Claim Open** — the date your heir could start claiming if you went silent (moves
+  every time you heartbeat; shown as an estimated date consistent with the ring).
 - **Nudges 0/3 & Nonce** — reminder stage counter and the vault instance number (the nonce
   increments on re-anchor / beneficiary rotation — not per heartbeat).
 - **Anchored • Tick • Tag • Explorer** — your last on-chain anchor; Explorer opens it on a

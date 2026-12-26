@@ -23,7 +23,7 @@ import {
   unlockAndCacheSessionSeed,
   withUnlockedSeedOrSession,
 } from '../lib/keystore/vault-keystore'
-import { evaluateVaultDeadline } from '../lib/monitor/deadline'
+import { evaluateVaultDeadline, formatEstimatedUtcDate } from '../lib/monitor/deadline'
 import { type DecodedProtocolStats } from '../lib/qkeep/codec'
 import {
   DEFAULT_CHALLENGE_EPOCHS,
@@ -31,6 +31,7 @@ import {
   DEFAULT_NUDGE_EPOCHS,
   formatEpochsAsDuration,
   formatQu,
+  HOURS_PER_EPOCH,
   MIN_VAULT_DEPOSIT_QU,
   VAULT_STATE_LABELS,
   VaultState,
@@ -814,8 +815,21 @@ export function VaultDashboardTab({
   }
 
   const totalWindowEpochs = Math.max(1, (vault?.graceEpochs ?? 4) + (vault?.extraGraceEpochs ?? 0))
+  // NIT-1: drive the arc from the refined hours estimate for ALIVE vaults so the
+  // ring fill matches the center countdown (integer-epoch ratio drew a 100% ring
+  // while the center read 11d of 14d).
   const progressRatio = hasActiveVault
-    ? Math.max(0.06, Math.min(1, deadlineEval.remainingEpochsToGrace / totalWindowEpochs))
+    ? Math.max(
+        0.06,
+        Math.min(
+          1,
+          vault?.state === VaultState.ALIVE &&
+            Number.isFinite(deadlineEval.remainingHoursEstimate) &&
+            deadlineEval.remainingHoursEstimate > 0
+            ? deadlineEval.remainingHoursEstimate / (totalWindowEpochs * HOURS_PER_EPOCH)
+            : deadlineEval.remainingEpochsToGrace / totalWindowEpochs,
+        ),
+      )
     : 0
   const ringCircumference = 2 * Math.PI * 46
   const strokeDashoffset = ringCircumference * (1 - progressRatio)
@@ -932,7 +946,8 @@ export function VaultDashboardTab({
                 <ShieldAlert className="h-4 w-4" />
                 <span>
                   CLAIM INITIATED — VETO BEFORE{' '}
-                  {formatEpochWithDate(vault.claimFinalizeEpoch, currentEpoch)}
+                  {deadlineEval.deadlineDateLabel ??
+                    formatEpochWithDate(vault.claimFinalizeEpoch, currentEpoch)}
                 </span>
               </div>
               <p className="mt-1 text-[11px] text-rose-200">
@@ -1017,10 +1032,21 @@ export function VaultDashboardTab({
                 </div>
                 <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-slate-400">
                   <span>
-                    Claim Open: {formatEpochWithDate(vault.claimOpenEpoch, currentEpoch)}
+                    Claim Open:{' '}
+                    {deadlineEval.deadlineDateMs !== null &&
+                    vault.claimOpenEpoch >= vault.effectiveGraceDeadlineEpoch
+                      ? (formatEstimatedUtcDate(
+                            deadlineEval.deadlineDateMs +
+                              (vault.claimOpenEpoch - vault.effectiveGraceDeadlineEpoch) *
+                                HOURS_PER_EPOCH *
+                                3_600_000,
+                          ) ?? formatEpochWithDate(vault.claimOpenEpoch, currentEpoch))
+                      : formatEpochWithDate(vault.claimOpenEpoch, currentEpoch)}
                     {vault.claimOpenEpoch > currentEpoch
                       ? ` (in ${formatEpochsAsDuration(vault.claimOpenEpoch - currentEpoch)})`
-                      : ''}
+                      : vault.claimOpenEpoch <= currentEpoch
+                        ? ' (now open)'
+                        : ''}
                   </span>
                   <span
                     title={`Warning lights ${vault.nudgeCount}/3 — automatic check-in reminders sent after grace deadline`}

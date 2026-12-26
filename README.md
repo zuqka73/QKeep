@@ -41,7 +41,7 @@ qkeep-extension/
 │   │   │   ├── vault-keystore.ts     # Argon2id (32 MiB) / PBKDF2 -> AES-256-GCM keystore, in-memory-only unlock
 │   │   │   └── qubic-net-import.ts   # Qubic.NET.Wallet (V2 Argon2id, V1 PBKDF2-600k) & .qubic-vault (RSA-OAEP) importer
 │   │   ├── monitor/
-│   │   │   └── deadline.ts           # Badge color/text calculator (green >14d / amber <=7d / crimson <=72h / NUDG / VETO)
+│   │   │   └── deadline.ts           # Date-first deadline eval: consistent date+day-count, green >14d / amber <=14d (desktop notify <=7d) / crimson <=72h / NUDG / VETO, fail-closed edge inputs
 │   │   ├── qkeep/
 │   │   │   ├── constants.ts          # Procedure/function IDs, QK_OK/QK_ERR_* status map, timer & deposit bounds
 │   │   │   ├── codec.ts              # g++-verified binary encoders/decoders for all QKeep.h structs
@@ -72,6 +72,16 @@ qkeep-extension/
 │       ├── offchain-rpc-and-provider.test.ts # Query V1 defensive filtering, HTTP 400 fallback & opt-in mainnet smoke
 │       ├── offchain-heir-and-kit.test.ts # Bearer & Argon2id wrapped kits, two-step claim sweep & principal veto abort
 │       ├── offchain-background-monitor.test.ts # MV3 off-chain alarm sync & unexpected balance-drain ALRT badge
+│       ├── offchain-claimwindow-sim.test.ts # Claim-window simulation across nudge/claim epochs
+│       ├── offchain-live-anchor.test.ts # Opt-in live-mainnet anchor smoke (skipped by default)
+│       ├── offchain-live-heir.test.ts # Opt-in live-mainnet heir flow smoke (skipped by default)
+│       ├── offchain-live-claim-e2e.test.ts # Opt-in live-mainnet claim E2E (skipped by default)
+│       ├── offchain-sweep-back.test.ts # Sweep-back flow after claim
+│       ├── offchain-zerobal-experiment.test.ts # Zero-balance finalize experiment
+│       ├── network-settings-migration.test.ts # Network preset storage migration
+│       ├── timer-units.test.ts       # Human timer units (days/months/years ↔ epochs) conversions
+│       ├── wizard-and-checklist.test.ts # Setup wizard steps & checklist gating
+│       ├── deadline-display.test.ts  # v0.1.4 date-first deadline UX: estimate consistency, year-boundary labels, fail-closed edge inputs
 │       └── standalone-heir-settings.test.ts # Standalone HTML RPC preset & custom archive URL normalization
 └── DIVERGENCES.md                    # Protocol & implementation divergences vs spec prose
 ```

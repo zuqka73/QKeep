@@ -62,11 +62,27 @@ function deadlineDateInfo(
   nowMs: number,
   remainingHours: number,
 ): { label: string; ms: number } | null {
-  if (!Number.isFinite(remainingHours)) return null
+  // MAJOR-2: guard BOTH inputs and the Date range — NaN/Infinity anywhere must
+  // yield null (headline falls back to '?'), never '~NaN' or an Invalid Date.
+  if (!Number.isFinite(nowMs) || !Number.isFinite(remainingHours)) return null
   const ms = nowMs + remainingHours * 3_600_000
   const d = new Date(ms)
+  if (!Number.isFinite(d.getTime())) return null
   const month = SHORT_MONTHS[d.getUTCMonth()] ?? ''
-  return { label: `~${month} ${d.getUTCDate()}`, ms }
+  // MINOR-2: year suffix on long horizons (≥180d across a year boundary) so
+  // "~Dec 25" can't read as *yesterday* when it means Dec 25 NEXT year.
+  const showYear =
+    remainingHours >= 180 * 24 && d.getUTCFullYear() !== new Date(nowMs).getUTCFullYear()
+  const yearSuffix = showYear ? ` ${d.getUTCFullYear()}` : ''
+  return { label: `~${month} ${d.getUTCDate()}${yearSuffix}`, ms }
+}
+
+/** Format an estimated deadline ms as "~Mon D" (UTC); null on Invalid Date. */
+export function formatEstimatedUtcDate(ms: number): string | null {
+  const d = new Date(ms)
+  if (!Number.isFinite(d.getTime())) return null
+  const month = SHORT_MONTHS[d.getUTCMonth()] ?? ''
+  return `~${month} ${d.getUTCDate()}`
 }
 
 /** Nerd-tooltip line: the epoch arithmetic behind the human estimate. */
@@ -76,8 +92,18 @@ function epochDetailsLine(
   epochsAway: number,
   refinedHours: number,
 ): string {
-  const nominalHours = epochsAway * HOURS_PER_EPOCH
-  return `Ep ${currentEpoch} → deadline Ep ${deadlineEpoch} · ${epochsAway} epoch(s) away · refined ~${Math.round(refinedHours)}h vs nominal ${nominalHours}h (${HOURS_PER_EPOCH}h/epoch)`
+  // MINOR-3: negative = overdue, shown explicitly instead of clamped to "0 away".
+  const awayText =
+    epochsAway < 0
+      ? `${Math.abs(epochsAway)} epoch(s) past`
+      : `${epochsAway} epoch(s) away`
+  // NIT-2: only say "refined vs nominal" when refinement actually happened.
+  const nominalHours = Math.abs(epochsAway) * HOURS_PER_EPOCH
+  const hoursText =
+    Math.round(refinedHours) === nominalHours
+      ? `~${Math.round(refinedHours)}h`
+      : `refined ~${Math.round(refinedHours)}h vs nominal ${nominalHours}h (${HOURS_PER_EPOCH}h/epoch)`
+  return `Ep ${currentEpoch} → deadline Ep ${deadlineEpoch} · ${awayText} · ${hoursText}`
 }
 
 /**
@@ -89,6 +115,34 @@ function epochDetailsLine(
  */
 export function evaluateVaultDeadline(params: EvaluateDeadlineParams): DeadlineEvaluation {
   const { vault, currentEpoch, remainingHoursOverride, nowMs = Date.now() } = params
+
+  // MAJOR-2: fail CLOSED on bad chain data — a non-finite override or a missing
+  // epoch (currentEpoch=0 before the first RPC response) must never fall through
+  // the threshold ladder to a false-green "NaNd"/"1729d" healthy badge.
+  const hasValidEpoch = Number.isFinite(currentEpoch) && currentEpoch > 0
+  const validOverride =
+    remainingHoursOverride !== undefined && Number.isFinite(remainingHoursOverride)
+      ? remainingHoursOverride
+      : undefined
+  if (!hasValidEpoch) {
+    return {
+      urgency: 'inactive',
+      badgeText: '—',
+      badgeColor: BADGE_COLORS.inactive,
+      remainingEpochsToGrace: 0,
+      remainingHoursEstimate: 0,
+      remainingDaysEstimate: 0,
+      headline: 'AWAITING CHAIN DATA',
+      subline: 'Epoch not available yet — the dashboard will update once the RPC responds.',
+      deadlineDateLabel: null,
+      deadlineDateMs: null,
+      epochDetails: null,
+      shouldNotify: false,
+      notificationKey: null,
+      notificationTitle: null,
+      notificationMessage: null,
+    }
+  }
 
   if (
     !vault ||
@@ -119,9 +173,7 @@ export function evaluateVaultDeadline(params: EvaluateDeadlineParams): DeadlineE
 
   const remainingEpochsToGrace = vault.effectiveGraceDeadlineEpoch - currentEpoch
   const remainingHoursEstimate =
-    remainingHoursOverride !== undefined
-      ? remainingHoursOverride
-      : remainingEpochsToGrace * HOURS_PER_EPOCH
+    validOverride !== undefined ? validOverride : remainingEpochsToGrace * HOURS_PER_EPOCH
   const remainingDaysEstimate = Math.max(0, Math.ceil(remainingHoursEstimate / 24))
   const nonceTag = vault.vaultNonce.toString()
 
@@ -140,7 +192,14 @@ export function evaluateVaultDeadline(params: EvaluateDeadlineParams): DeadlineE
       subline: `Send a feeless heartbeat before epoch ${vault.claimFinalizeEpoch} (${dateInfo?.label ?? '—'}) to veto claim.`,
       deadlineDateLabel: dateInfo?.label ?? null,
       deadlineDateMs: dateInfo?.ms ?? null,
-      epochDetails: epochDetailsLine(currentEpoch, vault.claimFinalizeEpoch, epochsToFinalize, vetoHours),
+      // MINOR-3: pass the RAW (possibly negative) epoch distance so overdue
+      // claim windows read "N epoch(s) past" instead of a clamped "0 away".
+      epochDetails: epochDetailsLine(
+        currentEpoch,
+        vault.claimFinalizeEpoch,
+        vault.claimFinalizeEpoch - currentEpoch,
+        vetoHours,
+      ),
       shouldNotify: true,
       notificationKey: `claimable:${nonceTag}:${vault.claimFinalizeEpoch}`,
       notificationTitle: 'URGENT: QKeep Inheritance Claim Initiated!',
@@ -163,7 +222,13 @@ export function evaluateVaultDeadline(params: EvaluateDeadlineParams): DeadlineE
       subline: `Grace expired; heir claim opens at epoch ${vault.claimOpenEpoch} (${dateInfo?.label ?? '—'}).`,
       deadlineDateLabel: dateInfo?.label ?? null,
       deadlineDateMs: dateInfo?.ms ?? null,
-      epochDetails: epochDetailsLine(currentEpoch, vault.claimOpenEpoch, epochsToClaimOpen, openHours),
+      // MINOR-3: raw (possibly negative) epoch distance — see CLAIMABLE above.
+      epochDetails: epochDetailsLine(
+        currentEpoch,
+        vault.claimOpenEpoch,
+        vault.claimOpenEpoch - currentEpoch,
+        openHours,
+      ),
       shouldNotify: true,
       notificationKey: `nudging:${nonceTag}:${vault.nudgeCount}`,
       notificationTitle: `QKeep Nudge ${vault.nudgeCount}/3: Check-in Overdue`,
@@ -182,10 +247,13 @@ export function evaluateVaultDeadline(params: EvaluateDeadlineParams): DeadlineE
       remainingHoursEstimate: 0,
       remainingDaysEstimate: 0,
       headline: 'GRACE DEADLINE REACHED — CHECK IN NOW',
-      subline: `Deadline was epoch ${vault.effectiveGraceDeadlineEpoch} (${dateInfo?.label ?? 'today'}). Send heartbeat now.`,
+      subline:
+        remainingEpochsToGrace < 0
+          ? `Deadline was epoch ${vault.effectiveGraceDeadlineEpoch} (${Math.abs(remainingEpochsToGrace)} ep overdue). Send heartbeat now.`
+          : `Deadline was epoch ${vault.effectiveGraceDeadlineEpoch} (${dateInfo?.label ?? 'today'}). Send heartbeat now.`,
       deadlineDateLabel: dateInfo?.label ?? null,
       deadlineDateMs: dateInfo?.ms ?? null,
-      epochDetails: epochDetailsLine(currentEpoch, vault.effectiveGraceDeadlineEpoch, Math.max(0, remainingEpochsToGrace), 0),
+      epochDetails: epochDetailsLine(currentEpoch, vault.effectiveGraceDeadlineEpoch, remainingEpochsToGrace, 0),
       shouldNotify: true,
       notificationKey: `overdue:${nonceTag}:${vault.effectiveGraceDeadlineEpoch}`,
       notificationTitle: 'QKeep Heartbeat Due Immediately',
@@ -203,7 +271,7 @@ export function evaluateVaultDeadline(params: EvaluateDeadlineParams): DeadlineE
       remainingEpochsToGrace,
       remainingHoursEstimate,
       remainingDaysEstimate,
-      headline: `${hoursRounded}h UNTIL GRACE EXPIRY (~${dateInfo?.label ?? '?'})`,
+      headline: `${hoursRounded}h UNTIL GRACE EXPIRY (${dateInfo?.label ?? '?'})`,
       subline: `Deadline ${dateInfo?.label ?? 'imminent'} (epoch ${vault.effectiveGraceDeadlineEpoch}). One-click heartbeat resets timer.`,
       deadlineDateLabel: dateInfo?.label ?? null,
       deadlineDateMs: dateInfo?.ms ?? null,
